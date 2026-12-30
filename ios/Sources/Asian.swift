@@ -18,19 +18,28 @@ import os
     /// How far the first look through the lyrics is, in percent.
     public private(set) var progress: Int?
     @ObservationIgnored private var saved = Saved(); @ObservationIgnored private var job: Task<Void, Never>?
-    private static let file = URL.applicationSupportDirectory.appending(path: "asian.json")
+    private static var file: URL { Engine.home.appending(path: "asian.json") }
     private init() { if on { read() } else { share() } }
 
     private func read() { saved = (try? Data(contentsOf: Self.file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved(); if saved.user != Store.shared.userId { saved = Saved(); saved.user = Store.shared.userId }; share() }
     private func share() { let n = Now(on: on, out: saved.out, known: saved.known, blocked: explicit ? [] : Self.marked); now.withLock { $0 = n } }
-    private func write() { try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true); try? JSONEncoder().encode(saved).write(to: Self.file, options: .atomic) }
+    private func write() { try? FileManager.default.createDirectory(at: Engine.home, withIntermediateDirectories: true); try? JSONEncoder().encode(saved).write(to: Self.file, options: .atomic) }
     /// Changes when mixes made before should be made again.
     public var stamp: String { (on ? (saved.ready ? "a" : "b") : "") + (explicit ? "" : "e") }
 
-    @MainActor public func set(_ to: Bool) { on = to; UserDefaults.standard.set(to, forKey: "noAsian"); job?.cancel(); job = nil; progress = nil; if to { read() } else { share() }; changed(); run() }
-    @MainActor public func setExplicit(_ to: Bool) { explicit = to; UserDefaults.standard.set(!to, forKey: "noExplicit"); share(); changed() }
+    @MainActor public func set(_ to: Bool) { on = to; UserDefaults.standard.set(to, forKey: Engine.key("noAsian")); job?.cancel(); job = nil; progress = nil; if to { read() } else { share() }; changed(); run() }
+    @MainActor public func setExplicit(_ to: Bool) { explicit = to; UserDefaults.standard.set(!to, forKey: Engine.key("noExplicit")); share(); changed() }
     @MainActor private func changed() { Playback.shared.sweep(); Engine.changed() }
     /// Looks through the library once a day. Only songs that weren't heard before have their lyrics read.
+    /// Stops a check that is under way, so it can't go on as someone else.
+    @MainActor func stop() { job?.cancel(); job = nil; progress = nil }
+    /// Takes up this person's switches and list. Until they set their own, a switch stays as it was for everyone on this device.
+    @MainActor func load() {
+        stop(); saved = Saved()
+        func flag(_ k: String) -> Bool { UserDefaults.standard.object(forKey: Engine.key(k)) as? Bool ?? UserDefaults.standard.bool(forKey: k) }
+        on = flag("noAsian"); explicit = !flag("noExplicit")
+        if on { read() } else { share() }
+    }
     @MainActor public func run() {
         if saved.user != Store.shared.userId, on { read() }
         let day = Date.now.formatted(.iso8601.year().month().day()); guard on, Store.shared.token != nil, job == nil, saved.day != day else { return }

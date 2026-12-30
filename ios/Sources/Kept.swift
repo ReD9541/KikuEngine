@@ -50,7 +50,7 @@ extension Api {
         func said(_ o: [String: Any]) -> String? { (o["Overview"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
         var o = try await call("GET", "/Items/\(id)", ["userId": Store.shared.userId])
         if let t = said(o) { return keep(t) }
-        guard let brainz = (o["ProviderIds"] as? [String: Any])?["MusicBrainzArtist"] as? String else { return keep("") }
+        guard Engine.looksUp, let brainz = (o["ProviderIds"] as? [String: Any])?["MusicBrainzArtist"] as? String else { return keep("") }
         guard let t = try await wikipedia(brainz) else { return keep("") }
         // Only the server's owner may change it. For anyone else the text stays on this phone.
         // Read again right before: Wikipedia takes a while, and saving the older copy would undo what was changed meanwhile.

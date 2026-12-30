@@ -12,6 +12,8 @@ import SwiftUI
 
     private var owner: String { "1|\(Store.shared.userId)|" }
     private var day: String { let c = Calendar.current.dateComponents([.year, .month, .day], from: .now); return "\(c.year!)-\(c.month!)-\(c.day!)" }
+    /// Forgets what was being worked out, for when someone else signs in.
+    func reset() { job?.cancel(); job = nil; made = [:] }
     public var list: [Item] { saved.key.hasPrefix(owner) ? Asian.shared.keep(saved.list) : [] }
     /// The mix as it is today, for one you opened on an earlier day.
     public func fresh(_ i: Item) -> Item { guard i.type == "Mix", i.id.hasPrefix("mix:"), saved.key.hasPrefix(owner) else { return i }; if let m = saved.list.first(where: { $0.id == i.id }) { return m }; var m = i; m.artist = Self.names(saved.with[String(i.id.dropFirst(4))] ?? []); return m }
@@ -31,6 +33,7 @@ import SwiftUI
         var faces: [Item] = []; for id in best { faces.append(try await Api.item(id)) }
         let list = faces.map { a in var m = Item(id: "mix:" + a.id, name: a.name + " mix", type: "Mix", artist: Self.names(with[a.id]!), imageId: a.imageId ?? songs.first { $0.artistId == a.id }?.imageId); m.tag = a.imageId != nil ? a.tag : songs.first { $0.artistId == a.id }?.tag; return m }
         guard key.hasPrefix(owner) else { return }
+        try Task.checkCancellation(); guard key.hasPrefix(owner) else { return }
         saved = Saved(key: key, list: list, with: with); made = [:]; UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: "mixes")
     }
     private static func names(_ f: [Friend]) -> String { let n = f.map(\.name); return n.isEmpty ? "" : "With " + (n.count == 1 ? n[0] : n.dropLast().joined(separator: ", ") + " and " + n.last!) }

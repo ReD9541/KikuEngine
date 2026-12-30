@@ -62,50 +62,56 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
 @Observable public final class Store {
     public static let shared = Store()
     private let d = UserDefaults.standard
+    /// While one person's settings are put in place, so nothing is saved or acted on.
+    @ObservationIgnored private var loading = false
+    private func keep(_ k: String, _ v: Any?) { if !loading { d.set(v, forKey: Engine.key(k)) } }
     public var token: String?; public var userId: String; public var userName: String; public var servers: [String]; public var base: String
-    public let deviceId: String
+    public private(set) var deviceId: String
     /// Which server Kiku is talking to, or nil when none answers.
     public var online: String?
-    public var gapless: Bool { didSet { d.set(gapless, forKey: "gapless"); if gapless != oldValue { changed("gapless") } } }
-    public var wifiOnly: Bool { didSet { d.set(wifiOnly, forKey: "wifiOnly") } }
-    public var crossfade: Int { didSet { d.set(crossfade, forKey: "crossfade"); if crossfade != oldValue { changed("crossfade") } } }
+    public var gapless: Bool { didSet { keep("gapless", gapless); if gapless != oldValue { changed("gapless") } } }
+    public var wifiOnly: Bool { didSet { keep("wifiOnly", wifiOnly) } }
+    public var crossfade: Int { didSet { keep("crossfade", crossfade); if crossfade != oldValue { changed("crossfade") } } }
     /// In kbps; 0 means the original file.
-    public var homeKbps: Int { didSet { d.set(homeKbps, forKey: "home"); if homeKbps != oldValue { changed("home") }; Playback.shared.refresh() } }
-    public var awayKbps: Int { didSet { d.set(awayKbps, forKey: "away"); Playback.shared.refresh() } }
-    public var lookId: String { didSet { d.set(lookId, forKey: "look") } }
+    public var homeKbps: Int { didSet { keep(Engine.folder == nil ? "home" : "kbps", homeKbps); if homeKbps != oldValue { changed("home") }; if !loading { Playback.shared.refresh() } } }
+    public var awayKbps: Int { didSet { keep("away", awayKbps); if !loading { Playback.shared.refresh() } } }
+    public var lookId: String { didSet { keep("look", lookId) } }
     /// "auto", "day" or "night", for the themes that have both. Auto follows the iPhone's dark mode, kept in `phoneDark`.
-    public var tone: String { didSet { d.set(tone, forKey: "tone") } }
+    public var tone: String { didSet { keep("tone", tone) } }
     #if os(iOS)
     public var phoneDark = UITraitCollection.current.userInterfaceStyle == .dark
     #else
     public var phoneDark = false
     #endif
     /// Simple on/off settings: keep going with similar songs, use less mobile data, download what you like, show lyrics on the player, stay awake for them, let other devices play here, and leave no trace of what you play.
-    public var endless: Bool { didSet { d.set(endless, forKey: "endless"); if endless != oldValue { changed("endless") }; if endless { Playback.shared.grow() } } }
-    public var saver: Bool { didSet { d.set(saver, forKey: "saver"); Playback.shared.refresh() } }
-    public var likedOffline: Bool { didSet { d.set(likedOffline, forKey: "likedOffline") } }
-    public var lyrics: Bool { didSet { d.set(lyrics, forKey: "lyrics") } }
-    public var awake: Bool { didSet { d.set(awake, forKey: "awake") } }
-    public var shared: Bool { didSet { d.set(shared, forKey: "shared") } }
+    public var endless: Bool { didSet { keep("endless", endless); if endless != oldValue { changed("endless") }; if endless, !loading { Playback.shared.grow() } } }
+    public var saver: Bool { didSet { keep("saver", saver); if !loading { Playback.shared.refresh() } } }
+    public var likedOffline: Bool { didSet { keep("likedOffline", likedOffline) } }
+    public var lyrics: Bool { didSet { keep("lyrics", lyrics) } }
+    public var awake: Bool { didSet { keep("awake", awake) } }
+    public var shared: Bool { didSet { keep("shared", shared) } }
     /// Whether this device joins the music of your other devices, or always plays its own.
-    public var together: Bool { didSet { d.set(together, forKey: "together") } }
-    public var quiet: Bool { didSet { d.set(quiet, forKey: "quiet") } }
-    public var startTab: String { didSet { d.set(startTab, forKey: "startTab") } }
+    public var together: Bool { didSet { keep("together", together) } }
+    public var quiet: Bool { didSet { keep("quiet", quiet) } }
+    public var startTab: String { didSet { keep("startTab", startTab) } }
     /// What this phone is called in the list of devices.
-    public var deviceName: String { didSet { d.set(deviceName, forKey: "name") } }
+    public var deviceName: String { didSet { keep("name", deviceName) } }
     /// Goes up when Kiku moves to another of the server's addresses.
     public var moves = 0
     /// What to stream at, in kbps; 0 means the original file.
-    @MainActor public var rate: Int { !Net.shared.metered ? homeKbps : saver ? (awayKbps == 0 ? 96 : min(awayKbps, 96)) : awayKbps }
+    @MainActor public var rate: Int {
+        let away = Engine.folder == nil ? awayKbps : homeKbps // An app with its own sign-ins has only one quality setting.
+        return !Net.shared.metered ? homeKbps : saver ? (away == 0 ? 96 : min(away, 96)) : away
+    }
     /// The address that answered last, tried first the next time Kiku opens.
-    public func reach(_ u: String) { if base != u { base = u; moves += 1; d.set(u, forKey: "base") } }
+    public func reach(_ u: String) { if base != u { base = u; moves += 1; if Engine.folder == nil { d.set(u, forKey: "base") } } }
     /// What you opened last, newest first.
-    public var recents: [Item] { didSet { d.set(try? JSONEncoder().encode(recents), forKey: "recents") } }
-    public var level: Bool { didSet { d.set(level, forKey: "level"); if level != oldValue { changed("level") }; Playback.shared.applyLevel() } }
-    private func at(_ k: String) -> Int { d.integer(forKey: "at." + k) }
+    public var recents: [Item] { didSet { keep("recents", try? JSONEncoder().encode(recents)) } }
+    public var level: Bool { didSet { keep("level", level); if level != oldValue { changed("level") }; if !loading { Playback.shared.applyLevel() } } }
+    private func at(_ k: String) -> Int { d.integer(forKey: Engine.key("at." + k)) }
     @ObservationIgnored private var adopting = false
     /// Later than the change before it, even when that came from a device whose clock runs ahead.
-    private func changed(_ k: String) { if adopting { return }; d.set(max(Int(Date.now.timeIntervalSince1970 * 1000), at(k) + 1), forKey: "at." + k); Task { @MainActor in Connect.shared.tellSettings() } }
+    private func changed(_ k: String) { if adopting || loading { return }; d.set(max(Int(Date.now.timeIntervalSince1970 * 1000), at(k) + 1), forKey: Engine.key("at." + k)); Task { @MainActor in Connect.shared.tellSettings() } }
     /// The settings that are the same on all your devices. Mobile data quality and data saver aren't: what suits one device could cost money on another.
     var marks: [String: Shared.Mark] {
         let all: [String: NSNumber] = ["home": NSNumber(value: homeKbps), "crossfade": NSNumber(value: crossfade), "gapless": NSNumber(value: gapless), "level": NSNumber(value: level), "endless": NSNumber(value: endless)]
@@ -116,10 +122,10 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
         adopting = true; defer { adopting = false }
         for (k, m) in new { let v = m.value
             if marks[k]?.value != v { switch k { case "home": homeKbps = v.intValue; case "crossfade": crossfade = v.intValue; case "gapless": gapless = v.boolValue; case "level": level = v.boolValue; case "endless": endless = v.boolValue; default: break } }
-            d.set(m.at, forKey: "at." + k) }
+            d.set(m.at, forKey: Engine.key("at." + k)) }
     }
     private init() {
-        deviceId = d.string(forKey: "device") ?? UUID().uuidString; d.set(deviceId, forKey: "device")
+        let id = d.string(forKey: "device") ?? UUID().uuidString; deviceId = id; d.set(id, forKey: "device")
         servers = (d.stringArray(forKey: "servers") ?? Engine.servers).filter(Self.usable); base = ""
         userId = d.string(forKey: "userId") ?? ""; userName = d.string(forKey: "userName") ?? ""
         level = d.object(forKey: "level") as? Bool ?? true; gapless = d.object(forKey: "gapless") as? Bool ?? true; wifiOnly = d.object(forKey: "wifiOnly") as? Bool ?? true
@@ -127,7 +133,26 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
         startTab = d.string(forKey: "startTab") ?? "Home"; deviceName = d.string(forKey: "name") ?? DEVICE
         endless = d.object(forKey: "endless") as? Bool ?? true; saver = d.bool(forKey: "saver"); likedOffline = d.bool(forKey: "likedOffline"); lyrics = d.object(forKey: "lyrics") as? Bool ?? true; awake = d.object(forKey: "awake") as? Bool ?? true; shared = d.object(forKey: "shared") as? Bool ?? true; together = d.object(forKey: "together") as? Bool ?? true; quiet = d.bool(forKey: "quiet")
         recents = d.data(forKey: "recents").flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? []
-        token = Self.key(nil); base = d.string(forKey: "base").flatMap { servers.contains($0) ? $0 : nil } ?? servers.first ?? ""
+        token = Engine.folder == nil ? Self.key(nil) : nil; base = d.string(forKey: "base").flatMap { servers.contains($0) ? $0 : nil } ?? servers.first ?? ""
+    }
+    private func load() {
+        func get<V>(_ k: String, _ v: V) -> V { d.object(forKey: Engine.key(k)) as? V ?? v }
+        level = get("level", true); gapless = get("gapless", true); wifiOnly = get("wifiOnly", true); crossfade = get("crossfade", 6); homeKbps = get("kbps", 0); endless = get("endless", true)
+        saver = get("saver", true); likedOffline = get("likedOffline", false); shared = get("shared", true); together = get("together", true); quiet = get("quiet", false)
+        recents = d.data(forKey: Engine.key("recents")).flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? []
+    }
+    /// For an app that signs people in itself (see `Engine.folder`): puts one person's sign-in, settings and downloads in place.
+    @MainActor public func enter(user: String, name: String, token: String?, base: String, servers: [String], device: String, deviceName: String) {
+        precondition(Engine.folder != nil)
+        Mixes.shared.reset(); Connect.shared.reset()
+        loading = true; defer { loading = false }
+        userId = user; userName = name; deviceId = device; self.deviceName = deviceName; self.servers = servers; self.base = base; self.token = token
+        load(); Asian.shared.load(); Downloads.shared.load()
+    }
+    /// Someone is done: their music stops, and nothing of theirs goes on by itself.
+    @MainActor public func leave() {
+        precondition(Engine.folder != nil)
+        Downloads.shared.stop(); Playback.shared.clear(); Connect.shared.reset(); Asian.shared.stop(); Mixes.shared.reset(); token = nil
     }
     private static func usable(_ u: String) -> Bool { guard let c = URL(string: u, encodingInvalidCharacters: false).flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else { return false }; return ["http", "https"].contains(c.scheme?.lowercased()) && !(c.host ?? "").isEmpty }
     /// Saves the addresses, or says which one can't be right and leaves everything as it was. The one in use changes once a new one answers.
@@ -139,7 +164,7 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     }
     /// Stops using an address that is no longer saved, even when none of the new ones answers.
     public func settle() { if !servers.contains(base) { base = servers.first ?? "" } }
-    public func signIn(_ t: String, _ id: String, _ name: String) { marks.keys.forEach { d.removeObject(forKey: "at." + $0) } // What was changed for another account isn't sent to this one's devices.
+    public func signIn(_ t: String, _ id: String, _ name: String) { marks.keys.forEach { d.removeObject(forKey: Engine.key("at." + $0)) } // What was changed for another account isn't sent to this one's devices.
         userId = id; userName = name; d.set(id, forKey: "userId"); d.set(name, forKey: "userName"); _ = Self.key(t); token = t }
     public func signOut() { _ = Self.key(""); token = nil; recents = []; quiet = false; likedOffline = false }
     public func seen(_ i: Item) { if quiet { return }; recents = Array(([i] + recents.filter { $0.id != i.id }).prefix(60)) }
@@ -151,6 +176,7 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     public func forget(_ id: String) { recents.removeAll { $0.id == id } }
     /// nil reads the token, "" deletes it, anything else saves it.
     private static func key(_ new: String?) -> String? {
+        if Engine.folder != nil { return new } // The app keeps the sign-ins itself.
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "kiku", kSecAttrAccount: "token"]
         guard let new else { var r: CFTypeRef?; SecItemCopyMatching(q.merging([kSecReturnData: true]) { a, _ in a } as CFDictionary, &r); return (r as? Data).flatMap { String(data: $0, encoding: .utf8) } }
         SecItemDelete(q as CFDictionary)
