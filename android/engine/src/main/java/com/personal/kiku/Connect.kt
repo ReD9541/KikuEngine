@@ -14,7 +14,8 @@ import org.json.JSONObject
 /** Another device signed in to the same server that can play music, and what it is playing. [entry] is that song's place in its queue. */
 data class Device(val session: String, val id: String, val name: String, val kiku: Boolean, val item: Item?, val playing: Boolean, val ms: Long,
     val entry: String?, val loop: Int, val shuffle: Boolean, /** Whether it lets other devices play music on it. */ val open: Boolean = true,
-    /** Whether it plays its own music, so other devices don't join in by themselves. */ val alone: Boolean = false) {
+    /** Whether it plays its own music, so other devices don't join in by themselves. */ val alone: Boolean = false,
+    /** Whose device it is. */ val user: String = "", /** 0 to 100, or null when it doesn't say. */ val volume: Int? = null, /** Whether it shares its stream settings. Older versions don't. */ val tunes: Boolean = false) {
     companion object {
         /** A command Kiku never uses. Jellyfin only passes on names it knows, so listing this one tells other Kikus that "Share stream" is off here. */
         const val ALONE = "GoToSettings"
@@ -23,7 +24,8 @@ data class Device(val session: String, val id: String, val name: String, val kik
             val s = o.optJSONObject("PlayState") ?: JSONObject(); val i = o.optJSONObject("NowPlayingItem")
             return Device(o.getString("Id"), o.optString("DeviceId"), o.str("DeviceName") ?: "Another device", o.optString("Client") == "Kiku", i?.let(Item::from),
                 i != null && !s.optBoolean("IsPaused"), s.optLong("PositionTicks") / 10_000, o.str("PlaylistItemId"), LOOPS.indexOf(s.optString("RepeatMode")).coerceAtLeast(0), s.optString("PlaybackOrder") == "Shuffle",
-                o.optString("Client") != "Kiku" || "SendString" in o.optJSONArray("SupportedCommands").strings(), ALONE in o.optJSONArray("SupportedCommands").strings())
+                o.optString("Client") != "Kiku" || "SendString" in o.optJSONArray("SupportedCommands").strings(), ALONE in o.optJSONArray("SupportedCommands").strings(),
+                o.optString("UserId"), if ("SetVolume" in o.optJSONArray("SupportedCommands").strings()) Shared.volume(s.opt("VolumeLevel")) else null)
         }
     }
 }
@@ -31,6 +33,7 @@ data class Device(val session: String, val id: String, val name: String, val kik
 /** Playing across devices: lets other devices control this phone, and lets this phone control them. Everything goes through your own Jellyfin server. */
 object Connect {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private const val SETTLE = 1500L
     var others by mutableStateOf(listOf<Device>()); private set
     /** The device whose music this phone is showing and controlling, or null when it is this phone's own. */
     var remote by mutableStateOf<Device?>(null); private set
@@ -48,12 +51,18 @@ object Connect {
     private val inbox = Mutex()
     /** This phone's own session, the devices watching what plays here and until when, and the queue they were last told about. */
     private var me: String? = null; private val watchers = mutableMapOf<String, Long>(); private var told: List<String>? = null; private var watchedAt = 0L; private var empty = 0
+    /** The volume the watching devices were last told. */
+    private var toldVolume: Int? = null
+    /** When you last moved another device's volume, and what it said (with its id) while you did: that may still be about an earlier step. */
+    private var volumeAt = 0L; private var late: Pair<String, Int>? = null; private var turning: Job? = null
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
     fun init() { scope.launch { var last = now(); while (true) { val t = now(); tick(t, t - last); last = t; delay(500) } } }
     private fun tick(t: Long, passed: Long) {
         remote?.let { if (it.playing) position = (position + passed).coerceAtMost(it.item?.durationMs?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE) }
         if (Playback.playing) busyAt = t
+        late?.let { (id, v) -> if (t - volumeAt > SETTLE) { late = null; remote?.let { if (it.id == id) remote = it.copy(volume = v) } } }
+        if (watchers.isNotEmpty() && Playback.volume != toldVolume) tellAll()
         // Reachable while Kiku is open or playing, and for a minute after, since Android won't let a sleeping app start music.
         val want = Store.token != null && (visible || t - busyAt < 60_000)
         if (!want) { if (socket != null) hang(); if (Store.token == null) { remote = null; others = emptyList() } }
@@ -66,7 +75,7 @@ object Connect {
     private fun dial() {
         retryAt = now() + 10_000; val r = try { Api.request("${Store.base}/socket?deviceId=${Store.deviceId}").build() } catch (_: java.io.IOException) { return }
         socket = Api.live.newWebSocket(r, object : WebSocketListener() {
-            override fun onOpen(s: WebSocket, r: Response) { scope.launch { if (s === socket) { open = true; lastBeat = now(); runCatching { Api.controllable() }; Playback.announce() } } }
+            override fun onOpen(s: WebSocket, r: Response) { scope.launch { if (s === socket) { open = true; lastBeat = now(); runCatching { Api.controllable() }; Playback.announce(); tellSettings(true) } } }
             override fun onMessage(s: WebSocket, text: String) { scope.launch { if (s === socket) runCatching { val m = JSONObject(text); if (m.optString("MessageType") == "ForceKeepAlive") heard(m) else inbox.withLock { heard(m) } } } }
             override fun onClosing(s: WebSocket, code: Int, reason: String) { s.close(1000, null); lost(s) }
             override fun onClosed(s: WebSocket, code: Int, reason: String) = lost(s)
@@ -115,8 +124,26 @@ object Connect {
             "clear" -> Playback.clearPicked(); "shuffle" -> Playback.toggleShuffle(); "loop" -> Playback.loop(o.optInt("to"))
             "watch" -> { watchers[o.getString("me")] = now() + 50_000; told = null; tellAll() }
             "state" -> if (o.optString("from") == remote?.id) heardFrom(o)
+            "volume" -> Playback.volume = Shared.volume(o.opt("to"))
+            "settings" -> { adopt(o.optJSONObject("settings"), false); val w = o.str("me"); if (o.optBoolean("ask") && w != null) scope.launch { order.withLock { runCatching { Api.tell(w, settings(null)) } } } }
             "sleep" -> Playback.sleep(if (o.has("min")) o.optInt("min") else null)
         }
+    }
+
+    private fun marks() = JSONObject().apply { Store.marks.forEach { (k, m) -> put(k, JSONArray().put(m.value).put(m.at)) } }
+    private fun settings(me: String?) = "kiku:" + JSONObject().put("do", "settings").put("settings", marks()).apply { if (me != null) put("ask", true).put("me", me) }
+    /** Sends the shared settings to your other devices. With [ask] they answer with theirs, to catch up on what changed while this one was away. */
+    fun tellSettings(ask: Boolean = false) {
+        if (Store.token == null) return; tellAll()
+        scope.launch { order.withLock { runCatching {
+            val all = Api.sessions(); val text = settings(if (ask) all.find { it.id == Store.deviceId }?.session else null)
+            all.filter { it.kiku && it.open && it.id != Store.deviceId && it.user == Store.userId }.forEach { runCatching { Api.tell(it.session, text) } }
+        } } }
+    }
+    private fun adopt(theirs: JSONObject?, ties: Boolean) {
+        theirs ?: return; val new = Shared.newer(Store.marks, theirs.keys().asSequence().associateWith { k -> theirs.optJSONArray(k).let { a -> if (a == null) emptyList() else List(a.length(), a::opt) } }, System.currentTimeMillis(), ties)
+        if (new.isEmpty()) return
+        new.forEach(Store::adopt); Playback.recheck(); Playback.applyLevel(); if ("endless" in new) Playback.grow()
     }
 
     /** Tells the devices watching this one what plays here, and the queue whenever it has changed. */
@@ -124,14 +151,15 @@ object Connect {
         if (Store.quiet) return // Private listening: other devices can't see what plays.
         val t = now(); watchers.values.removeAll { it < t }; val i = Playback.current; if (watchers.isEmpty() || i == null) return
         val list = Playback.queue.drop((Playback.index - 50).coerceAtLeast(0)).take(500).map { it.id + " " + tag(it) }
-        val o = JSONObject().put("do", "state").put("from", Store.deviceId).put("entry", tag(i)).put("ms", Playback.player.currentPosition).put("playing", Playback.going).put("loop", Playback.player.repeatMode).put("shuffle", Playback.shuffle).put("source", Playback.source)
+        val o = JSONObject().put("do", "state").put("from", Store.deviceId).put("entry", tag(i)).put("ms", Playback.player.currentPosition).put("playing", Playback.going).put("loop", Playback.player.repeatMode).put("shuffle", Playback.shuffle).put("source", Playback.source).put("settings", marks())
+        toldVolume = Playback.volume; if (Store.shared) o.put("volume", toldVolume)
         if (list != told) { told = list; o.put("queue", JSONArray(list)) }
         val s = "kiku:$o"; watchers.keys.toList().forEach { w -> scope.launch { order.withLock { try { Api.tell(w, s) } catch (e: CancellationException) { throw e } catch (_: Exception) { told = null } } } }
     }
 
     // Other devices, controlled from this phone
     private suspend fun heardFrom(o: JSONObject) {
-        val id = o.getString("from"); val entry = o.optString("entry")
+        val id = o.getString("from"); val entry = o.optString("entry"); adopt(o.optJSONObject("settings"), true)
         o.optJSONArray("queue")?.strings()?.map { it.split(" ") }?.let { q ->
             val have = queue.associateBy { it.id }; val got = have + Api.byIds(q.map { it[0] }.distinct().filter { it !in have }).associateBy { it.id }
             if (remote?.id != id) return
@@ -139,7 +167,8 @@ object Connect {
         }
         val n = queue.indexOfFirst { tag(it) == entry }; if (n < 0) { watchedAt = 0; return }
         index = n; position = o.optLong("ms"); source = o.optString("source")
-        remote = remote?.copy(item = queue[n], entry = entry, playing = o.optBoolean("playing"), loop = o.optInt("loop"), shuffle = o.optBoolean("shuffle"))
+        val v = Shared.volume(o.opt("volume")); val busy = now() - volumeAt <= SETTLE; if (busy) late = v?.let { id to it }
+        remote = remote?.copy(volume = if (busy) remote?.volume else v, tunes = o.has("settings"), item = queue[n], entry = entry, playing = o.optBoolean("playing"), loop = o.optInt("loop"), shuffle = o.optBoolean("shuffle"))
     }
     private fun look() { if (polling) return; polling = true; polledAt = now(); scope.launch { try {
         val asked = now(); val all = Api.sessions(); me = all.find { it.id == Store.deviceId }?.session; val list = all.filter { it.id != Store.deviceId }; others = list.filter { it.open }; if (moving || asked < hold) return@launch
@@ -158,7 +187,7 @@ object Connect {
         // Another Kiku says itself where it is; the server only knows roughly.
         if (!same || !d.kiku && (!d.playing || kotlin.math.abs(position - d.ms) > 2500)) position = d.ms
         if (old?.id != d.id) watchedAt = 0
-        remote = d; val n = queue.indexOfFirst { tag(it) == d.entry }.takeIf { it >= 0 } ?: queue.indexOfFirst { it.id == d.item?.id }
+        remote = if (d.kiku && old?.id == d.id) d.copy(volume = old.volume, tunes = old.tunes) else d; val n = queue.indexOfFirst { tag(it) == d.entry }.takeIf { it >= 0 } ?: queue.indexOfFirst { it.id == d.item?.id }
         if (n >= 0) index = n else { queue = listOfNotNull(d.item); index = 0; watchedAt = 0 }
         val m = me; if (d.kiku && m != null && now() - watchedAt > 20_000) { watchedAt = now(); scope.launch { order.withLock { runCatching { Api.tell(d.session, "kiku:" + JSONObject().put("do", "watch").put("me", m)) } } } }
     }
@@ -173,6 +202,12 @@ object Connect {
     fun toggle() { val d = remote ?: return; remote = d.copy(playing = !d.playing); if (d.kiku) ask(d, if (d.playing) "pause" else "resume") else act(d) { Api.press(d.session, if (d.playing) "Pause" else "Unpause") } }
     fun next() { val d = remote ?: return; if (d.kiku) ask(d, "next") else act(d) { Api.press(d.session, "NextTrack") } }
     fun prev() { val d = remote ?: return; if (d.kiku) ask(d, "prev") else act(d) { Api.press(d.session, "PreviousTrack") } }
+    /** Turns the other device up or down. While you drag, it hears four times a second at most, and always where you ended. */
+    fun volume(to: Int) { val d = remote ?: return; if (d.volume == null) return
+        remote = d.copy(volume = to.coerceIn(0, 100)); volumeAt = now(); if (turning?.isActive == true) return
+        turning = scope.launch { var sent: Int? = null
+            while (true) { val r = remote ?: break; val v = r.volume; if (r.id != d.id || v == null || v == sent) break
+                sent = v; if (r.kiku) ask(r, "volume") { put("to", v) } else act(r) { Api.volume(r.session, v) }; delay(250) } } }
     fun seek(ms: Long) { val d = remote ?: return; position = ms; if (d.kiku) ask(d, "seek") { put("ms", ms) } else act(d) { Api.press(d.session, "Seek", ms) } }
     fun jump(n: Int) { val d = remote ?: return; val i = queue.getOrNull(n) ?: return; if (only(d)) { index = n; position = 0; ask(d, "jump") { put("uid", i.uid) } } }
     fun shuffle() { val d = remote ?: return; if (only(d)) { remote = d.copy(shuffle = !d.shuffle); ask(d, "shuffle") } }

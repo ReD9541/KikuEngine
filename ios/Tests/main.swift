@@ -1,4 +1,5 @@
 // Run with: sh ios/Tests/run.sh
+import Foundation
 var bad = 0
 func check(_ what: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", what); if !ok { bad += 1 } }
 check("not before its time", !Fade.starts(left: 6.05, over: 6))
@@ -10,4 +11,13 @@ check("not too early", !Fade.prepares(left: 26, over: 6))
 check("not at the very end", !Fade.prepares(left: 0.9, over: 6))
 check("starts and ends exactly", abs(Fade.rise(0)) < 0.001 && abs(Fade.fall(0) - 1) < 0.001 && abs(Fade.rise(1) - 1) < 0.001 && abs(Fade.fall(1)) < 0.001)
 check("never dips", (0...100).allSatisfy { let t = Double($0) / 100, a = Fade.rise(t), b = Fade.fall(t); return abs(a * a + b * b - 1) < 0.001 })
+func json(_ s: String) -> [String: Any] { try! JSONSerialization.jsonObject(with: Data(s.utf8)) as! [String: Any] }
+let mine = ["home": Shared.Mark(value: 0, at: 100), "crossfade": Shared.Mark(value: 6, at: 0), "level": Shared.Mark(value: true, at: 100)]
+func newer(_ s: String, ties: Bool = false) -> [String: Shared.Mark] { Shared.newer(mine, json(s), now: 1000, ties: ties) }
+check("volume stays within range", Shared.volume(-5) == 0 && Shared.volume(1e300) == 100 && Shared.volume(46.6) == 47)
+check("volume ignores junk", Shared.volume(nil) == nil && Shared.volume("50") == nil && Shared.volume(json(#"{"v":true}"#)["v"]) == nil)
+check("the last change wins", newer(#"{"home":[160,200],"level":[false,50]}"#) == ["home": .init(value: 160, at: 200)] && newer(#"{"home":[160,100]}"#).isEmpty)
+check("the device you control wins a tie", newer(#"{"crossfade":[2,0]}"#).isEmpty && newer(#"{"crossfade":[2,0],"level":[true,100]}"#, ties: true) == ["crossfade": .init(value: 2, at: 0)])
+check("settings ignore junk", newer(#"{"home":[123,200],"level":[1,200],"crossfade":["6",200],"away":[96,200]}"#).isEmpty && newer(#"{"home":[160],"level":[],"crossfade":[4,9e18]}"#).isEmpty && newer(#"{"home":[160,-1],"level":[false,"200"]}"#).isEmpty)
+check("crossfade stays within range", newer(#"{"crossfade":[99,200]}"#) == ["crossfade": .init(value: 12, at: 200)])
 if bad > 0 { fatalError("\(bad) failed") }

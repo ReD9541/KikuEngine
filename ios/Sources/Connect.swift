@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Another device signed in to the same server that can play music, and what it is playing. `entry` is that song's place in its queue.
 public struct Device: Identifiable, Equatable {
-    public var session = "", id = "", name = "", kiku = false, /** Whether it lets other devices play music on it. */ open = true, /** Whether it plays its own music, so other devices don't join in by themselves. */ alone = false, item: Item?, playing = false, ms = 0.0, entry: String?, loop = Playback.Loop.off, shuffle = false
+    public var session = "", id = "", name = "", kiku = false, /** Whether it lets other devices play music on it. */ open = true, /** Whether it plays its own music, so other devices don't join in by themselves. */ alone = false, item: Item?, playing = false, ms = 0.0, entry: String?, loop = Playback.Loop.off, shuffle = false, /** Whose device it is. */ user = "", /** 0 to 100, or nil when it doesn't say. */ volume: Int?, /** Whether it shares its stream settings. Older versions don't. */ tunes = false
     /// A command Kiku never uses. Jellyfin only passes on names it knows, so listing this one tells other Kikus that "Share stream" is off here.
     public static let aloneMark = "GoToSettings"
     public static let loops: [(String, Playback.Loop)] = [("RepeatNone", .off), ("RepeatOne", .one), ("RepeatAll", .all)]
@@ -14,6 +14,7 @@ public struct Device: Identifiable, Equatable {
         session = o["Id"] as? String ?? ""; id = o["DeviceId"] as? String ?? ""; name = o["DeviceName"] as? String ?? "Another device"; kiku = o["Client"] as? String == "Kiku"; open = !kiku || (o["SupportedCommands"] as? [String] ?? []).contains("SendString"); alone = (o["SupportedCommands"] as? [String] ?? []).contains(Self.aloneMark)
         item = (o["NowPlayingItem"] as? [String: Any]).map { Item($0) }; playing = item != nil && s["IsPaused"] as? Bool != true; ms = (s["PositionTicks"] as? Double ?? 0) / 10_000
         entry = o["PlaylistItemId"] as? String; loop = Self.loop(s["RepeatMode"] as? String); shuffle = s["PlaybackOrder"] as? String == "Shuffle"
+        user = o["UserId"] as? String ?? ""; volume = (o["SupportedCommands"] as? [String] ?? []).contains("SetVolume") ? Shared.volume(s["VolumeLevel"]) : nil
     }
 }
 
@@ -28,12 +29,19 @@ public struct Device: Identifiable, Equatable {
     @ObservationIgnored private var polledAt = Date.distantPast; @ObservationIgnored private var hold = Date.distantPast; @ObservationIgnored private var polling = false; @ObservationIgnored private var moving = false; @ObservationIgnored private var line: Task<Void, Never>?
     /// This phone's own session, the devices watching what plays here and until when, and the queue they were last told about.
     @ObservationIgnored private var me: String?; @ObservationIgnored private var watchers: [String: Date] = [:]; @ObservationIgnored private var told: [String]?; @ObservationIgnored private var watchedAt = Date.distantPast; @ObservationIgnored private var empty = 0
+    /// The volume the watching devices were last told.
+    @ObservationIgnored private var toldVolume = 100
+    /// When you last moved another device's volume, and what it said (with its id) while you did: that may still be about an earlier step.
+    @ObservationIgnored private var volumeAt = Date.distantPast; @ObservationIgnored private var late: (String, Int)?; @ObservationIgnored private var turning: Task<Void, Never>?
+    private static let settle = 1.5
     private var play: Playback { .shared }
 
     public func start() { Task { var last = Date.now; while true { let t = Date.now; tick(t, t.timeIntervalSince(last)); last = t; try? await Task.sleep(for: .seconds(0.5)) } } }
     private func tick(_ t: Date, _ passed: Double) {
         if let r = remote, r.playing { position = min(position + passed * 1000, (r.item?.ms ?? 0) > 0 ? r.item!.ms : .infinity) }
         if play.playing { busyAt = t }
+        if let l = late, t.timeIntervalSince(volumeAt) > Self.settle { late = nil; if remote?.id == l.0 { remote?.volume = l.1 } }
+        if !watchers.isEmpty, play.volume != toldVolume { tellAll() }
         let want = Store.shared.token != nil && (visible || t.timeIntervalSince(busyAt) < 60)
         if !want { if socket != nil { hang() }; if Store.shared.token == nil, remote != nil || !others.isEmpty { leave(); others = [] } }
         else if socket == nil { if t >= retryAt { dial() } }
@@ -49,7 +57,7 @@ public struct Device: Identifiable, Equatable {
         let s = URLSession.shared.webSocketTask(with: Api.request(u)); socket = s; s.resume()
         Task {
             do {
-                try await Api.controllable(); play.announce()
+                try await Api.controllable(); play.announce(); tellSettings(ask: true)
                 while s === socket {
                     let m = try await s.receive(); let d: Data = switch m { case .data(let d): d; case .string(let t): Data(t.utf8); @unknown default: Data() }
                     if s === socket, let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { try? await heard(o) }
@@ -98,6 +106,8 @@ public struct Device: Identifiable, Equatable {
         case "remove": if let u = o["uid"] as? Int { play.remove(uid: u) }
         case "move": if let a = o["uid"] as? Int, let b = o["to"] as? Int { play.swap(a, b) }
         case "clear": play.clearPicked(); case "shuffle": play.toggleShuffle(); case "loop": play.loop = Self.loop(o["to"]); case "sleep": play.sleep(o["min"] as? Int)
+        case "volume": if let v = Shared.volume(o["to"]) { play.volume = v }
+        case "settings": adopt(o["settings"], ties: false); if o["ask"] as? Bool == true, let w = o["me"] as? String { let text = settings(nil), before = line; line = Task { await before?.value; try? await Api.tell(w, text) } }
         case "watch": if let w = o["me"] as? String { watchers[w] = .now + 50; told = nil; tellAll() }
         case "state": if o["from"] as? String == remote?.id { try await heardFrom(o) }
         default: break }
@@ -105,12 +115,30 @@ public struct Device: Identifiable, Equatable {
     private static func loop(_ n: Any?) -> Playback.Loop { let i = n as? Int ?? 0; return Device.loops.indices.contains(i) ? Device.loops[i].1 : .off }
     private func unique(_ l: [String]) -> [String] { var s = Set<String>(); return l.filter { s.insert($0).inserted } }
 
+    private var marks: [String: Any] { Store.shared.marks.mapValues { [$0.value, $0.at] } }
+    private func settings(_ me: String?) -> String {
+        var o: [String: Any] = ["do": "settings", "settings": marks]; if let me { o["ask"] = true; o["me"] = me }
+        return "kiku:" + String(decoding: (try? JSONSerialization.data(withJSONObject: o)) ?? Data(), as: UTF8.self)
+    }
+    /// Sends the shared settings to your other devices. With `ask` they answer with theirs, to catch up on what changed while this one was away.
+    func tellSettings(ask: Bool = false) {
+        if Store.shared.token == nil { return }; tellAll()
+        let before = line; line = Task { await before?.value; guard let all = try? await Api.sessions() else { return }
+            let text = settings(ask ? all.first { $0.id == Store.shared.deviceId }?.session : nil)
+            for d in all where d.kiku && d.open && d.id != Store.shared.deviceId && d.user == Store.shared.userId { try? await Api.tell(d.session, text) } }
+    }
+    private func adopt(_ theirs: Any?, ties: Bool) {
+        guard let theirs = theirs as? [String: Any] else { return }
+        let new = Shared.newer(Store.shared.marks, theirs, now: Int(Date.now.timeIntervalSince1970 * 1000), ties: ties); if !new.isEmpty { Store.shared.adopt(new) }
+    }
+
     /// Tells the devices watching this one what plays here, and the queue whenever it has changed.
     public func tellAll() {
         if Store.shared.quiet { return } // Private listening: other devices can't see what plays.
         watchers = watchers.filter { $0.value > .now }; guard !watchers.isEmpty, let i = play.current else { return }
         let list = play.queue.dropFirst(max(0, play.index - 50)).prefix(500).map { $0.id + " " + Self.tag($0) }
-        var o: [String: Any] = ["do": "state", "from": Store.shared.deviceId, "entry": Self.tag(i), "ms": Int(play.position), "playing": play.active, "loop": Device.number(play.loop), "shuffle": play.shuffle, "source": play.source]
+        var o: [String: Any] = ["do": "state", "from": Store.shared.deviceId, "entry": Self.tag(i), "ms": Int(play.position), "playing": play.active, "loop": Device.number(play.loop), "shuffle": play.shuffle, "source": play.source, "settings": marks]
+        toldVolume = play.volume; if Store.shared.shared { o["volume"] = toldVolume }
         if list != told { told = list; o["queue"] = list }
         guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }; let s = "kiku:" + String(decoding: d, as: UTF8.self)
         for w in watchers.keys { let before = line; line = Task { await before?.value; do { try await Api.tell(w, s) } catch { told = nil } } }
@@ -118,7 +146,7 @@ public struct Device: Identifiable, Equatable {
 
     // Other devices, controlled from this phone
     private func heardFrom(_ o: [String: Any]) async throws {
-        let id = o["from"] as? String, entry = o["entry"] as? String
+        let id = o["from"] as? String, entry = o["entry"] as? String; adopt(o["settings"], ties: true)
         if let q = (o["queue"] as? [String])?.map({ $0.components(separatedBy: " ") }) {
             var have = Dictionary(queue.map { ($0.id, $0) }) { a, _ in a }; for i in try await Api.byIds(unique(q.map { $0[0] }).filter { have[$0] == nil }) { have[i.id] = i }
             guard remote?.id == id else { return }
@@ -126,7 +154,9 @@ public struct Device: Identifiable, Equatable {
         }
         guard let n = queue.firstIndex(where: { Self.tag($0) == entry }), var r = remote else { watchedAt = .distantPast; return }
         index = n; position = o["ms"] as? Double ?? 0; source = o["source"] as? String ?? ""
-        r.item = queue[n]; r.entry = entry; r.playing = o["playing"] as? Bool ?? false; r.loop = Self.loop(o["loop"]); r.shuffle = o["shuffle"] as? Bool ?? false; remote = r
+        r.item = queue[n]; r.entry = entry; r.playing = o["playing"] as? Bool ?? false; r.loop = Self.loop(o["loop"]); r.shuffle = o["shuffle"] as? Bool ?? false; r.tunes = o["settings"] != nil
+        let v = Shared.volume(o["volume"]); if Date.now.timeIntervalSince(volumeAt) > Self.settle { r.volume = v } else { late = v.map { (r.id, $0) } }
+        remote = r
     }
     private func look() { if polling { return }; polling = true; polledAt = .now; Task { defer { polling = false }
         let asked = Date.now; guard let all = try? await Api.sessions() else { return }; me = all.first { $0.id == Store.shared.deviceId }?.session; let list = all.filter { $0.id != Store.shared.deviceId }
@@ -146,7 +176,7 @@ public struct Device: Identifiable, Equatable {
         // Another Kiku says itself where it is; the server only knows roughly.
         if !same || !d.kiku && (!d.playing || abs(position - d.ms) > 2500) { position = d.ms }
         if old?.id != d.id { watchedAt = .distantPast }
-        remote = d
+        var d = d; if d.kiku, let old, old.id == d.id { d.volume = old.volume; d.tunes = old.tunes }; remote = d
         if let n = queue.firstIndex(where: { Self.tag($0) == d.entry }) ?? queue.firstIndex(where: { $0.id == d.item?.id }) { index = n } else { queue = d.item.map { [$0] } ?? []; index = 0; watchedAt = .distantPast }
         if d.kiku, let me, Date.now.timeIntervalSince(watchedAt) > 20 { watchedAt = .now; let before = line; line = Task { await before?.value; try? await Api.tell(d.session, #"kiku:{"do":"watch","me":"\#(me)"}"#) } }
     }
@@ -162,6 +192,13 @@ public struct Device: Identifiable, Equatable {
     public func toggle() { guard let d = remote else { return }; remote?.playing.toggle(); if d.kiku { ask(d, d.playing ? "pause" : "resume") } else { act(d) { try await Api.press(d.session, d.playing ? "Pause" : "Unpause") } } }
     public func next() { guard let d = remote else { return }; if d.kiku { ask(d, "next") } else { act(d) { try await Api.press(d.session, "NextTrack") } } }
     public func prev() { guard let d = remote else { return }; if d.kiku { ask(d, "prev") } else { act(d) { try await Api.press(d.session, "PreviousTrack") } } }
+    /// Turns the other device up or down. While you drag, it hears four times a second at most, and always where you ended.
+    public func volume(_ to: Int) { guard let d = remote, d.volume != nil else { return }
+        remote?.volume = min(100, max(0, to)); volumeAt = .now; if turning != nil { return }
+        turning = Task { var sent: Int?
+            while let r = remote, r.id == d.id, let v = r.volume, v != sent {
+                sent = v; if r.kiku { ask(r, "volume", ["to": v]) } else { act(r) { try await Api.volume(r.session, v) } }; try? await Task.sleep(for: .seconds(0.25)) }
+            turning = nil } }
     public func seek(_ ms: Double) { guard let d = remote else { return }; position = ms; if d.kiku { ask(d, "seek", ["ms": Int(ms)]) } else { act(d) { try await Api.press(d.session, "Seek", ms) } } }
     public func jump(_ n: Int) { guard let d = remote, queue.indices.contains(n), only(d) else { return }; index = n; position = 0; ask(d, "jump", ["uid": queue[n].uid]) }
     public func shuffle() { guard let d = remote, only(d) else { return }; remote?.shuffle.toggle(); ask(d, "shuffle") }

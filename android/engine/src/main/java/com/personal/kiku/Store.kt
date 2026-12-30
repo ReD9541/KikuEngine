@@ -90,18 +90,19 @@ object Store {
     fun reach(url: String) { if (base != url) { base = url; moves++; p.edit().putString("base", url).apply() } }
     fun signIn(t: String, id: String, name: String) {
         userId = id; userName = name; token = t
+        p.edit().apply { marks.keys.forEach { remove("at.$it") } }.apply() // What was changed for another account isn't sent to this one's devices.
         p.edit().putString("token", t).putString("userId", id).putString("userName", name).apply()
     }
     fun signOut() { token = null; quiet = false; likedOffline = false; p.edit().remove("quiet").remove("likedOffline").apply(); recents = emptyList(); p.edit().remove("token").remove("queue").remove("recents").apply() }
-    fun useGapless(on: Boolean) { gapless = on; p.edit().putBoolean("gapless", on).apply() }
+    fun useGapless(on: Boolean) { gapless = on; p.edit().putBoolean("gapless", on).apply(); changed("gapless") }
     fun useWifiOnly(on: Boolean) { wifiOnly = on; p.edit().putBoolean("wifiOnly", on).apply() }
-    fun useCrossfade(s: Int) { crossfade = s; p.edit().putInt("crossfade", s).apply() }
-    fun useHome(k: Int) { homeKbps = k; p.edit().putInt("home", k).apply() }
+    fun useCrossfade(s: Int) { crossfade = s; p.edit().putInt("crossfade", s).apply(); changed("crossfade") }
+    fun useHome(k: Int) { homeKbps = k; p.edit().putInt("home", k).apply(); changed("home") }
     fun useAway(k: Int) { awayKbps = k; p.edit().putInt("away", k).apply() }
     fun useTone(id: String) { tone = id; p.edit().putString("tone", id).apply() }
     fun useLook(id: String) { lookId = id; p.edit().putString("look", id).apply() }
     private fun flag(k: String, on: Boolean) = p.edit().putBoolean(k, on).apply()
-    fun useEndless(on: Boolean) { endless = on; flag("endless", on) }
+    fun useEndless(on: Boolean) { endless = on; flag("endless", on); changed("endless") }
     fun useSaver(on: Boolean) { saver = on; flag("saver", on) }
     fun useLikedOffline(on: Boolean) { likedOffline = on; flag("likedOffline", on) }
     fun useLyrics(on: Boolean) { lyrics = on; flag("lyrics", on) }
@@ -122,7 +123,17 @@ object Store {
     fun forgetAll() { recents = emptyList(); p.edit().remove("recents").apply() }
     fun seen(i: Item) { if (quiet) return; recents = (listOf(i) + recents.filter { it.id != i.id }).take(60); p.edit().putString("recents", JSONArray(recents.map { it.json() }).toString()).apply() }
     fun forget(id: String) { recents = recents.filter { it.id != id }; p.edit().putString("recents", JSONArray(recents.map { it.json() }).toString()).apply() }
-    fun useLevel(on: Boolean) { level = on; p.edit().putBoolean("level", on).apply() }
+    fun useLevel(on: Boolean) { level = on; p.edit().putBoolean("level", on).apply(); changed("level") }
+    private fun at(k: String) = p.getLong("at.$k", 0)
+    /** Later than the change before it, even when that came from a device whose clock runs ahead. */
+    private fun changed(k: String) { p.edit().putLong("at.$k", maxOf(System.currentTimeMillis(), at(k) + 1)).apply(); Connect.tellSettings() }
+    /** The settings that are the same on all your devices. Mobile data quality and data saver aren't: what suits one device could cost money on another. */
+    val marks get() = mapOf("home" to homeKbps, "crossfade" to crossfade, "gapless" to gapless, "level" to level, "endless" to endless).mapValues { (k, v) -> Shared.Mark(v, at(k)) }
+    /** Takes over a setting that was changed on another device. */
+    fun adopt(k: String, m: Shared.Mark) {
+        val v = m.value; when (k) { "home" -> homeKbps = v as Int; "crossfade" -> crossfade = v as Int; "gapless" -> gapless = v as Boolean; "level" -> level = v as Boolean; "endless" -> endless = v as Boolean }
+        p.edit().putLong("at.$k", m.at).apply { if (v is Int) putInt(k, v) else putBoolean(k, v as Boolean) }.apply()
+    }
     fun get(k: String): String? = p.getString(k, null)
     fun put(k: String, v: String) = p.edit().putString(k, v).apply()
 }

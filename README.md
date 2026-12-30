@@ -9,7 +9,7 @@ The music player behind [Kiku](../../../Kiku), without any screens: for apps tha
 | Player, queue, crossfade, downloads | `Playback`, `Fade`, `Store` | `Playback`, `Fade` |
 | Sign-in, server and library | `Api`, `Pages`, `Lists`, `Kept`, `Credits`, `Mixes` | the same, plus `Covers` |
 | Settings | `Store`, `Asian` (songs to leave out) | `Store` in `Api`, `Asian` |
-| Playing across devices | `Connect` | `Connect` |
+| Playing across devices | `Connect`, `Shared` | `Connect`, `Shared` |
 | What the app gives it | `Host` | `Engine` |
 
 `Deck` is what screens should use: it controls this device's music, or another device's when that is where it plays.
@@ -30,6 +30,23 @@ Then add `implementation("com.personal.kiku:engine")`. In `Application.onCreate`
 
 iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `import KikuEngine`. When the app starts, set `Engine.servers`, `Engine.changed`,
 `Engine.missed` and `Engine.shows`, then call `Net.shared.start()` and `Connect.shared.start()`. Playing in the background needs the `audio` background mode.
+
+## Volume and shared settings
+
+A device tells those that control it how loud it is, and they can change it from 0 to 100.
+
+- **Android:** the phone's own media volume, the one its buttons change, so the number is what you hear. It moves in the phone's own steps. Where it can't be changed, as on some TVs, no volume is offered.
+- **iPhone, iPad and Mac:** the player's own volume, on top of the device's, because iOS lets no app set that one. It goes back to 100 when the app restarts.
+
+Wi-Fi quality, crossfade, gapless, normalise volume and autoplay are the same on all devices of one account. Mobile data quality and data saver stay on each device,
+so a change elsewhere never costs you mobile data. Everything else, such as the look and downloads, stays local too.
+
+- **The last change wins**, per setting. A device that was away catches up when it connects again.
+- Settings nobody has changed since this was added keep their own value, until you control another device: then this one takes over that device's.
+- With "Let other devices play here" off, a device takes over settings only from the device it controls, and its volume can't be changed from elsewhere.
+- Values that make no sense are ignored, and so are messages an older version doesn't know. Volume and settings are hidden for a device that doesn't report them.
+
+The messages are `kiku:` with `volume` (`to`) and `settings` (each a value and the time it changed, in milliseconds); `state` carries both.
 
 ## Keep these as they are
 
