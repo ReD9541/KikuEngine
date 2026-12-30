@@ -68,6 +68,12 @@ object Playback {
         output = OUTPUTS.firstNotNullOfOrNull { (type, plain) -> all.firstOrNull { it.type == type }?.let { d ->
             Output(d.productName?.toString()?.takeIf { it.isNotBlank() && it != android.os.Build.MODEL } ?: plain, plain != "Speaker") } }
     }
+    private val audio get() = app.getSystemService(android.media.AudioManager::class.java)
+    private val loudest get() = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+    /** The phone's own media volume, 0 to 100, the one its buttons change. So what other devices are told is what you hear. Null where it can't be changed, as on some TVs. */
+    var volume: Int?
+        get() = if (audio.isVolumeFixed || loudest <= 0) null else Math.round(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100f / loudest)
+        set(v) { if (v != null) runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(v.coerceIn(0, 100) * loudest / 100f), 0) } }
     private val OUTPUTS = listOf(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP to "Bluetooth", 26 to "Bluetooth", 27 to "Speaker", 23 to "Hearing aids",
         android.media.AudioDeviceInfo.TYPE_USB_HEADSET to "Headphones", android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET to "Headphones", android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES to "Headphones", android.media.AudioDeviceInfo.TYPE_USB_DEVICE to "Speaker", android.media.AudioDeviceInfo.TYPE_HDMI to "Speaker")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

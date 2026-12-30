@@ -66,11 +66,11 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     public let deviceId: String
     /// Which server Kiku is talking to, or nil when none answers.
     public var online: String?
-    public var gapless: Bool { didSet { d.set(gapless, forKey: "gapless") } }
+    public var gapless: Bool { didSet { d.set(gapless, forKey: "gapless"); if gapless != oldValue { changed("gapless") } } }
     public var wifiOnly: Bool { didSet { d.set(wifiOnly, forKey: "wifiOnly") } }
-    public var crossfade: Int { didSet { d.set(crossfade, forKey: "crossfade") } }
+    public var crossfade: Int { didSet { d.set(crossfade, forKey: "crossfade"); if crossfade != oldValue { changed("crossfade") } } }
     /// In kbps; 0 means the original file.
-    public var homeKbps: Int { didSet { d.set(homeKbps, forKey: "home"); Playback.shared.refresh() } }
+    public var homeKbps: Int { didSet { d.set(homeKbps, forKey: "home"); if homeKbps != oldValue { changed("home") }; Playback.shared.refresh() } }
     public var awayKbps: Int { didSet { d.set(awayKbps, forKey: "away"); Playback.shared.refresh() } }
     public var lookId: String { didSet { d.set(lookId, forKey: "look") } }
     /// "auto", "day" or "night", for the themes that have both. Auto follows the iPhone's dark mode, kept in `phoneDark`.
@@ -81,7 +81,7 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     public var phoneDark = false
     #endif
     /// Simple on/off settings: keep going with similar songs, use less mobile data, download what you like, show lyrics on the player, stay awake for them, let other devices play here, and leave no trace of what you play.
-    public var endless: Bool { didSet { d.set(endless, forKey: "endless"); if endless { Playback.shared.grow() } } }
+    public var endless: Bool { didSet { d.set(endless, forKey: "endless"); if endless != oldValue { changed("endless") }; if endless { Playback.shared.grow() } } }
     public var saver: Bool { didSet { d.set(saver, forKey: "saver"); Playback.shared.refresh() } }
     public var likedOffline: Bool { didSet { d.set(likedOffline, forKey: "likedOffline") } }
     public var lyrics: Bool { didSet { d.set(lyrics, forKey: "lyrics") } }
@@ -101,7 +101,23 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     public func reach(_ u: String) { if base != u { base = u; moves += 1; d.set(u, forKey: "base") } }
     /// What you opened last, newest first.
     public var recents: [Item] { didSet { d.set(try? JSONEncoder().encode(recents), forKey: "recents") } }
-    public var level: Bool { didSet { d.set(level, forKey: "level"); Playback.shared.applyLevel() } }
+    public var level: Bool { didSet { d.set(level, forKey: "level"); if level != oldValue { changed("level") }; Playback.shared.applyLevel() } }
+    private func at(_ k: String) -> Int { d.integer(forKey: "at." + k) }
+    @ObservationIgnored private var adopting = false
+    /// Later than the change before it, even when that came from a device whose clock runs ahead.
+    private func changed(_ k: String) { if adopting { return }; d.set(max(Int(Date.now.timeIntervalSince1970 * 1000), at(k) + 1), forKey: "at." + k); Task { @MainActor in Connect.shared.tellSettings() } }
+    /// The settings that are the same on all your devices. Mobile data quality and data saver aren't: what suits one device could cost money on another.
+    var marks: [String: Shared.Mark] {
+        let all: [String: NSNumber] = ["home": NSNumber(value: homeKbps), "crossfade": NSNumber(value: crossfade), "gapless": NSNumber(value: gapless), "level": NSNumber(value: level), "endless": NSNumber(value: endless)]
+        return Dictionary(uniqueKeysWithValues: all.map { ($0, Shared.Mark(value: $1, at: at($0))) })
+    }
+    /// Takes over settings that were changed on another device.
+    func adopt(_ new: [String: Shared.Mark]) {
+        adopting = true; defer { adopting = false }
+        for (k, m) in new { let v = m.value
+            if marks[k]?.value != v { switch k { case "home": homeKbps = v.intValue; case "crossfade": crossfade = v.intValue; case "gapless": gapless = v.boolValue; case "level": level = v.boolValue; case "endless": endless = v.boolValue; default: break } }
+            d.set(m.at, forKey: "at." + k) }
+    }
     private init() {
         deviceId = d.string(forKey: "device") ?? UUID().uuidString; d.set(deviceId, forKey: "device")
         servers = (d.stringArray(forKey: "servers") ?? Engine.servers).filter(Self.usable); base = ""
@@ -123,7 +139,8 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     }
     /// Stops using an address that is no longer saved, even when none of the new ones answers.
     public func settle() { if !servers.contains(base) { base = servers.first ?? "" } }
-    public func signIn(_ t: String, _ id: String, _ name: String) { userId = id; userName = name; d.set(id, forKey: "userId"); d.set(name, forKey: "userName"); _ = Self.key(t); token = t }
+    public func signIn(_ t: String, _ id: String, _ name: String) { marks.keys.forEach { d.removeObject(forKey: "at." + $0) } // What was changed for another account isn't sent to this one's devices.
+        userId = id; userName = name; d.set(id, forKey: "userId"); d.set(name, forKey: "userName"); _ = Self.key(t); token = t }
     public func signOut() { _ = Self.key(""); token = nil; recents = []; quiet = false; likedOffline = false }
     public func seen(_ i: Item) { if quiet { return }; recents = Array(([i] + recents.filter { $0.id != i.id }).prefix(60)) }
     /// Gives recently opened things the picture the server has now: it can be added or changed after you opened them.
@@ -326,6 +343,7 @@ public enum Api {
         var seen = Set<String>(); return ((try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] ?? []).filter { $0["SupportsRemoteControl"] as? Bool == true && ($0["PlayableMediaTypes"] as? [String] ?? []).contains("Audio") }.map { Device($0) }.filter { seen.insert($0.id).inserted } }
     public static func controllable() async throws { try await call("POST", "/Sessions/Capabilities/Full", body: ["PlayableMediaTypes": ["Audio"], "SupportedCommands": (Store.shared.shared ? ["SendString", "SetRepeatMode", "SetShuffleQueue"] : [String]()) + (Store.shared.together ? [] : [Device.aloneMark]), "SupportsMediaControl": true]) }
     public static func tell(_ s: String, _ text: String) async throws { try await call("POST", "/Sessions/\(s)/Command", body: ["Name": "SendString", "Arguments": ["String": text]]) }
+    static func volume(_ s: String, _ to: Int) async throws { try await call("POST", "/Sessions/\(s)/Command", body: ["Name": "SetVolume", "Arguments": ["Volume": "\(to)"]]) }
     public static func press(_ s: String, _ c: String, _ ms: Double? = nil) async throws { try await call("POST", "/Sessions/\(s)/Playing/\(c)", ["seekPositionTicks": ms.map { Int($0 * 10_000) }]) }
     public static func start(_ s: String, _ ids: [String], _ how: String, _ at: Int = 0, _ ms: Double = 0) async throws { try await call("POST", "/Sessions/\(s)/Playing", ["playCommand": how, "itemIds": ids.joined(separator: ","), "startIndex": at, "startPositionTicks": Int(ms * 10_000)]) }
     /// Covers come in three sizes, so the same one isn't fetched again for every place it's shown.

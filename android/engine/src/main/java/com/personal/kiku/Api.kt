@@ -293,6 +293,7 @@ object Api {
     suspend fun sessions() = JSONArray(call("GET", "/Sessions?" + q("controllableByUserId" to Store.userId))).objs().filter { it.optBoolean("SupportsRemoteControl") && "Audio" in it.optJSONArray("PlayableMediaTypes").strings() }.map(Device::from).distinctBy { it.id }
     suspend fun controllable() { call("POST", "/Sessions/Capabilities/Full", JSONObject().put("PlayableMediaTypes", JSONArray(listOf("Audio"))).put("SupportedCommands", JSONArray((if (Store.shared) listOf("SendString", "SetRepeatMode", "SetShuffleQueue") else emptyList()) + if (Store.together) emptyList() else listOf(Device.ALONE))).put("SupportsMediaControl", true)) }
     suspend fun tell(session: String, text: String) { call("POST", "/Sessions/$session/Command", JSONObject().put("Name", "SendString").put("Arguments", JSONObject().put("String", text))) }
+    suspend fun volume(session: String, to: Int) { call("POST", "/Sessions/$session/Command", JSONObject().put("Name", "SetVolume").put("Arguments", JSONObject().put("Volume", "$to"))) }
     suspend fun press(session: String, command: String, ms: Long? = null) { call("POST", "/Sessions/$session/Playing/$command?" + q("seekPositionTicks" to ms?.times(10_000))) }
     suspend fun start(session: String, ids: List<String>, how: String, at: Int = 0, ms: Long = 0) { call("POST", "/Sessions/$session/Playing?" + q("playCommand" to how, "itemIds" to ids.joinToString(","), "startIndex" to at, "startPositionTicks" to ms * 10_000)) }
 

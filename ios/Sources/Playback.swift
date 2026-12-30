@@ -223,7 +223,7 @@ public let SIMILAR = "Similar songs"
         let start = ContinuousClock.now
         while fade < 1 {
             try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return }
-            let t = min(1, (ContinuousClock.now - start) / .seconds(over)); fade = t >= 1 ? 1 : Fade.rise(t); old.volume = from * Float(Fade.fall(t)); applyLevel()
+            let t = min(1, (ContinuousClock.now - start) / .seconds(over)); fade = t >= 1 ? 1 : Fade.rise(t); old.volume = from * Float(Fade.fall(t)) * Float(volume) / 100; applyLevel()
         }
         old.pause(); old.removeAllItems()
     }
@@ -311,7 +311,9 @@ public let SIMILAR = "Similar songs"
         if go { start(ms) } else { wants = false; endFade(); player.pause(); upcoming = nil; player.removeAllItems(); position = ms; began() }
     }
     /// Jellyfin measures how loud each song is; quieter playback of loud songs evens them out.
-    public func applyLevel() { player.volume = loudness(current) * Float(fade) }
+    public func applyLevel() { player.volume = loudness(current) * Float(fade) * Float(volume) / 100 }
+    /// Kiku's own volume, 0 to 100, on top of the device's: iOS lets no app change that one. Back to 100 when Kiku restarts, so it's never left quiet.
+    public var volume = 100 { didSet { applyLevel() } }
     private func loudness(_ i: Item?) -> Float { Store.shared.level ? Float(min(1, max(0.05, pow(10, (i?.gain ?? 0) / 20)))) : 1 }
     private func info() {
         defer { Engine.shows(current, playing || buffering, art.flatMap { $0.0 == current?.imageId ? $0.1 : nil }) }
