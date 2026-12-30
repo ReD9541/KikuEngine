@@ -46,4 +46,18 @@ final class PersonTests: XCTestCase {
         XCTAssertEqual(s.crossfade, 2); XCTAssertFalse(Asian.shared.on); XCTAssertEqual(Array(Downloads.shared.songs.keys), ["s1"])
         s.leave()
     }
+
+    /// An empty artist text kept by an app that didn't ask Wikipedia mustn't hide it for a month from one that does.
+    func testKeptArtistText() {
+        let was = Engine.looksUp; defer { Engine.looksUp = was }
+        let hours = { (h: Double) in Date.now.addingTimeInterval(-h * 3600) }
+        Engine.looksUp = true
+        XCTAssertFalse(About(text: "").stands)
+        XCTAssertTrue(About(text: "", when: hours(48), looked: true).stands)
+        XCTAssertFalse(About(text: "", when: hours(31 * 24), looked: true).stands)
+        XCTAssertTrue(About(text: "A band.", when: hours(23)).stands)
+        XCTAssertFalse(About(text: "A band.", when: hours(25)).stands)
+        Engine.looksUp = false
+        XCTAssertTrue(About(text: "").stands)
+    }
 }
