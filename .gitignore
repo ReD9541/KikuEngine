@@ -1,0 +1,43 @@
+# Secrets and signing keys: never commit these
+.env
+.env.*
+!.env.example
+*.env
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision
+local.properties
+
+# Built apps belong in Releases
+*.apk
+*.aab
+*.ipa
+*.zip
+
+# Build files and caches
+build/
+.gradle/
+.kotlin/
+.cxx/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+buildServer.json
+.venv/
+venv/
+__pycache__/
+*.pyc
+/data/
+/server/data/
+.backup*/
+.idea/
+.DS_Store
+
+.build/
+.swiftpm/
+Package.resolved
