@@ -3,13 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 group = "com.personal.kiku" // An app asks for com.personal.kiku:engine
+version = Regex("version = \"(.+)\"").find(file("../../ios/Sources/Version.swift").readText())!!.groupValues[1]
 android {
     // The classes stay in com.personal.kiku: installed apps know the playback service by that name.
     namespace = "com.personal.kiku.engine"
     compileSdk = 35
-    defaultConfig { minSdk = 26 }
+    defaultConfig { minSdk = 26; buildConfigField("String", "VERSION", "\"$version\"") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
     api(platform("androidx.compose:compose-bom:2024.12.01"))

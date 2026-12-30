@@ -2,6 +2,8 @@ package com.personal.kiku
 
 /** The app this engine runs in: Kiku on a phone, for example. Set before anything else starts. */
 object Host {
+    /** The engine's own version, for the app to show. */
+    const val ENGINE = com.personal.kiku.engine.BuildConfig.VERSION
     var version = ""; var icon = 0; lateinit var screen: Class<*>
     /** Addresses to try before any have been saved, home first. */
     var servers = listOf<String>()
