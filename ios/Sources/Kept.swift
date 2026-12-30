@@ -33,20 +33,24 @@ public enum Kept {
 
 /// Who an artist is. The text comes from your server; when it has none, from the artist's own Wikipedia article, which is then saved on the server for every device.
 public struct About: Codable { public var text = "", when = Date.now
+    /// Whether Wikipedia was part of the question. Without it, "nothing known" says little.
+    var looked: Bool?
+    /// Whether a kept answer still stands. A text may have been changed on the server since, so it is asked again after a day.
+    /// "Nothing known" is asked again only once a month, to go easy on Wikipedia.
+    var stands: Bool { -when.timeIntervalSinceNow < (text.isEmpty ? 30 : 1) * 86400 && (!text.isEmpty || looked == true || !Engine.looksUp) }
     public static let mark = "\n\nSource: Wikipedia"
     /// Without what is left where the article had a pronunciation: "(; born 1998)" or "The song () turned".
     public var words: String { text.replacingOccurrences(of: Self.mark, with: "").replacing(/\(\s*[;,]\s*/, with: "(").replacing(/\s\(\s*\)/, with: "") }
     public var source: String? { text.hasSuffix(Self.mark) ? "From Wikipedia, CC BY-SA" : nil } }
 extension Api {
     public static func about(_ id: String) async throws -> About? {
-        let key = "about:" + id, old = keptAbout(id), age = -(old?.when.timeIntervalSinceNow ?? -.infinity), text = old?.text.isEmpty == false ? old : nil
-        // A text may have been changed on the server since. "Nothing known" is asked again only once a month, to go easy on Wikipedia.
-        if age < (text == nil ? 30 : 1) * 86400 { return text }
+        let key = "about:" + id, old = keptAbout(id), text = old?.text.isEmpty == false ? old : nil
+        if old?.stands == true { return text }
         do { return try await freshAbout(id, key) } catch { if let text { return text }; throw error }
     }
     public static func keptAbout(_ id: String) -> About? { Pages.note("about:" + id).flatMap { try? JSONDecoder().decode(About.self, from: Data($0.utf8)) } }
     private static func freshAbout(_ id: String, _ key: String) async throws -> About? {
-        func keep(_ t: String) -> About? { let a = About(text: t); if let d = try? JSONEncoder().encode(a) { Pages.note(key, String(decoding: d, as: UTF8.self)) }; return t.isEmpty ? nil : a }
+        func keep(_ t: String) -> About? { let a = About(text: t, looked: Engine.looksUp); if let d = try? JSONEncoder().encode(a) { Pages.note(key, String(decoding: d, as: UTF8.self)) }; return t.isEmpty ? nil : a }
         func said(_ o: [String: Any]) -> String? { (o["Overview"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
         var o = try await call("GET", "/Items/\(id)", ["userId": Store.shared.userId])
         if let t = said(o) { return keep(t) }
