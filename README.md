@@ -52,6 +52,25 @@ so a change elsewhere never costs you mobile data. Everything else, such as the 
 
 The messages are `kiku:` with `volume` (`to`) and `settings` (each a value and the time it changed, in milliseconds); `state` carries both.
 
+## Versions, and updating the apps
+
+The version is the one line in `ios/Sources/Version.swift`; Android reads it from there. Each app shows the engine version it was built with: Kiku in Settings > About, RedHUD in its device settings, ReD TV in Settings > About.
+
+```bash
+./rebuild.sh                      # engine tests, then a build of every app; stops at the first failure
+./rebuild.sh --update --dry-run   # what an update would publish and install, and what is in the way
+./rebuild.sh --update             # the same list, a question, then it does it
+```
+
+Add app names (`./rebuild.sh kiku-iphone`) for only those, for example after an update that stopped halfway. A new app is one line in `APPS` at the top of the script.
+
+**To change the engine:** change it, raise the version, run `./rebuild.sh`, commit, merge into `main`, and `git tag v<version>`. An update refuses an engine that isn't exactly the tagged version. Each Android app also needs its own version raised, with a section in its `CHANGELOG.md`, or its updater wouldn't offer the build.
+
+- **Last number:** a fix. **Middle number:** something new that apps may use.
+- **First number:** a breaking change, so apps have to change their code. That is anything an app uses that is removed, renamed or starts to need something more (`Host`, `Engine`, `Deck`, `Store`, a new required call at start, a newer Android or iOS), and any change to the names under "Keep these as they are".
+
+**Why the folder next to the apps, and not a package:** the engine has no GitHub repo yet, and this works offline, with one copy of the code and nothing to publish first. The tag check gives what a package version would. Once it is on GitHub, an app can take a fixed version instead: on Android replace `includeBuild` with a repository that has the engine and add the version to `com.personal.kiku:engine`; in Xcode replace the local package with the GitHub address and a version. The `v1.2.3` tags are what Swift packages expect.
+
 ## Keep these as they are
 
 Installed apps find their sign-in, settings, queue and downloads by them:
