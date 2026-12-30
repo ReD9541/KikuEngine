@@ -57,7 +57,9 @@ object Connect {
     private var volumeAt = 0L; private var late: Pair<String, Int>? = null; private var turning: Job? = null
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
-    fun init() { scope.launch { var last = now(); while (true) { val t = now(); tick(t, t - last); last = t; delay(500) } } }
+    /** Only an app that calls [init] is one of the devices that share their settings. */
+    private var joined = false
+    fun init() { joined = true; scope.launch { var last = now(); while (true) { val t = now(); tick(t, t - last); last = t; delay(500) } } }
     private fun tick(t: Long, passed: Long) {
         remote?.let { if (it.playing) position = (position + passed).coerceAtMost(it.item?.durationMs?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE) }
         if (Playback.playing) busyAt = t
@@ -86,6 +88,8 @@ object Connect {
     private fun hang() { socket?.close(1000, null); socket = null; open = false }
     /** Reconnects through the address in use now. */
     fun redial() { hang(); retryAt = 0 }
+    /** Forgets the devices of whoever used the app until now. */
+    internal fun reset() { redial(); leave(); others = emptyList(); watchers.clear(); told = null; me = null }
 
     private suspend fun heard(m: JSONObject) {
         val d = m.optJSONObject("Data")
@@ -134,7 +138,7 @@ object Connect {
     private fun settings(me: String?) = "kiku:" + JSONObject().put("do", "settings").put("settings", marks()).apply { if (me != null) put("ask", true).put("me", me) }
     /** Sends the shared settings to your other devices. With [ask] they answer with theirs, to catch up on what changed while this one was away. */
     fun tellSettings(ask: Boolean = false) {
-        if (Store.token == null) return; tellAll()
+        if (!joined || Store.token == null) return; tellAll()
         scope.launch { order.withLock { runCatching {
             val all = Api.sessions(); val text = settings(if (ask) all.find { it.id == Store.deviceId }?.session else null)
             all.filter { it.kiku && it.open && it.id != Store.deviceId && it.user == Store.userId }.forEach { runCatching { Api.tell(it.session, text) } }

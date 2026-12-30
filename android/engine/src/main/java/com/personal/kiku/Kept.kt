@@ -12,7 +12,7 @@ object Kept {
     private val busy = Mutex()
     /** Once a day on Wi-Fi, whenever the app is opened or reaches the server. The note of the day lies next to the pages, so when the phone clears them it goes too. Pages the server already answered are kept by [Pages] as well. */
     suspend fun refresh() {
-        val day = Store.userId + java.time.LocalDate.now(); if (Store.token == null || Store.online == null || Net.metered || Pages.note("kept") == day || !busy.tryLock()) return
+        val day = Store.userId + java.time.LocalDate.now(); if (!Host.library || Store.token == null || Store.online == null || Net.metered || Pages.note("kept") == day || !busy.tryLock()) return
         try { Api.everything("Audio"); Api.everything("MusicAlbum"); Api.artists(null, ARTISTS, every = true); Pages.note("kept", day) } finally { busy.unlock() }
     }
     private val marks = Regex("\\p{Mn}+")

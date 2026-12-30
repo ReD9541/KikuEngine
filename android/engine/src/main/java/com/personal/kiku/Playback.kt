@@ -118,7 +118,9 @@ object Playback {
     val current get() = queue.getOrNull(index)
 
     /** Keeps the full detail of 24-bit files instead of cutting them down to 16. Samsung's own decoders lose half the sound that way, so Android's are used instead. */
-    private fun sound(c: Context) = DefaultRenderersFactory(c).setEnableAudioFloatOutput(true).setMediaCodecSelector { type, secure, tunnel ->
+    private fun sound(c: Context) = DefaultRenderersFactory(c).setEnableAudioFloatOutput(true)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON) // An app can bring decoders for what Android can't play, such as ALAC.
+        .setMediaCodecSelector { type, secure, tunnel ->
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(type, secure, tunnel); all.filter { !it.name.contains(".sec.", true) }.ifEmpty { all }
     }
 
@@ -208,8 +210,8 @@ object Playback {
     }
     private val order = Mutex()
     /** Reports go out one at a time, so the server never hears about the end of a song after the start of the next. */
-    private fun send(what: String, id: String, ms: Long, more: JSONObject) { if (Store.quiet) return; val uid = current?.uid
-        scope.launch { val ok = order.withLock { Api.report(what, id, ms, more) }; if (!ok && what.isEmpty() && begun == uid) begun = 0 } } // The server missed the start, so it hears it again once it's back.
+    private fun send(what: String, id: String, ms: Long, more: JSONObject) { if (Store.quiet) return; val uid = current?.uid; val auth = Api.authHeader()
+        scope.launch { val ok = order.withLock { Api.report(what, id, ms, more, auth) }; if (!ok && what.isEmpty() && begun == uid) begun = 0 } } // The server missed the start, so it hears it again once it's back.
     /** Tells the server and any device watching what plays here, so your other devices can show and control it. */
     private fun report(what: String = "/Progress") {
         val now = current ?: return; if (reported != now.id) return
@@ -259,8 +261,10 @@ object Playback {
     }
     private fun endFade() { fading?.cancel(); fading = null; other.stop(); other.clearMediaItems(); lined = 0; fade = 1f; applyLevel() }
 
+    /** Files the player can't open, so the server converts them. */
+    private val FOREIGN = setOf("wma", "asf", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "mpc")
     private fun media(i: Item): MediaItem {
-        val file = Downloads.local(i.id); val rate = Store.rate
+        val file = Downloads.local(i.id); val rate = Store.rate.let { if (it == 0 && i.container.lowercase() in FOREIGN) 320 else it }
         val art = Downloads.cover(i.imageId)?.let(Uri::fromFile) ?: Api.image(i.imageId, 1000, i.tag)?.let(Uri::parse)
         val b = MediaItem.Builder().setMediaId(i.id).setMediaMetadata(MediaMetadata.Builder().setTitle(i.name).setArtist(i.artist)
             .setAlbumTitle(i.album).setArtworkUri(art).build())
@@ -374,6 +378,9 @@ object Playback {
     }
     fun clear() { sleep(null); endFade(); queue = emptyList(); unshuffled = emptyList(); index = 0; player.stop(); player.clearMediaItems(); reported = null }
 
+    /** The music stops, but the queue stays saved for when this person comes back. [swap] takes their storage away. */
+    internal fun leave(swap: () -> Unit) { player.pause(); if (queue.isNotEmpty()) save(); swap(); clear(); source = ""; error = null; shuffle = false; player.repeatMode = Player.REPEAT_MODE_OFF }
+
     /** Keeps the 500 songs around the one that plays. */
     private fun save() {
         val from = (index - 100).coerceAtLeast(0)
@@ -381,7 +388,7 @@ object Playback {
             .put("ms", player.currentPosition).put("source", source).toString())
         report()
     }
-    private fun restore() {
+    internal fun restore() {
         val o = Store.get("queue")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         val items = o.optJSONArray("items").objs().map(Item::saved)
         if (items.isEmpty()) return
