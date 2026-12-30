@@ -9,7 +9,7 @@ public enum Pages {
     private final class Box { let items: [Item]; init(_ i: [Item]) { items = i } }
     nonisolated(unsafe) private static let ready: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 80; return c }()
     public static let dir = folder("pages"), covers = folder("covers")
-    private static func folder(_ n: String) -> URL { let u = URL.cachesDirectory.appending(path: n); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u }
+    private static func folder(_ n: String) -> URL { let u = Engine.cache.appending(path: n); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u }
     private static func file(_ k: String) -> URL { dir.appending(path: Insecure.SHA1.hash(data: Data(k.utf8)).map { String(format: "%02x", $0) }.joined()) }
 
     public static func parse(_ d: Data) throws -> [Item] {

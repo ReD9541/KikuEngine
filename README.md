@@ -31,6 +31,10 @@ Then add `implementation("com.personal.kiku:engine")`. In `Application.onCreate`
 iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `import KikuEngine`. When the app starts, set `Engine.servers`, `Engine.changed`,
 `Engine.missed` and `Engine.shows`, then call `Net.shared.start()` and `Connect.shared.start()`. Playing in the background needs the `audio` background mode.
 
+## An app with several people (Apple)
+
+Set `Engine.folder` at launch, then sign people in and out with `Store.shared.enter` and `leave`. Each person then has their own settings, queue, downloads and excluded-songs switch, and the engine saves no sign-in itself. An app that has its own lock screen buttons, audio session, film player or volume slider sets `Engine.controls`, `publish`, `starting` and `volumed`; see `Engine.swift`. With nothing set, everything is saved and named as Kiku has it.
+
 ## Volume and shared settings
 
 A device tells those that control it how loud it is, and they can change it from 0 to 100.
@@ -65,7 +69,7 @@ cd android && ./gradlew testDebugUnitTest
 ```
 
 ```bash
-sh ios/Tests/run.sh && swift build
+sh ios/Tests/run.sh && swift test
 ```
 
 <sub>A personal project, not connected to Jellyfin.</sub>

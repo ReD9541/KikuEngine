@@ -13,14 +13,18 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
     @ObservationIgnored private var task: Task<Void, Never>?
     public struct Whole: Codable { public var item: Item; public var ids: [String] }
     private struct Saved: Codable { var songs: [String: Item]; var waiting: [Item]; var lists: [String: Whole]? }
-    public nonisolated static let dir: URL = {
-        var u = URL.applicationSupportDirectory.appending(path: "music"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    public nonisolated static var dir: URL {
+        var u = Engine.home.appending(path: "music"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v); return u
-    }()
+    }
     private var index: URL { Self.dir.appending(path: "index.json") }
     /// Formats iPhones can play as they are; anything else is converted by the server while streaming.
     public nonisolated static let native: Set = ["flac", "mp3", "m4a", "aac", "wav", "alac", "aiff", "mp4"]
-    public init() { if let d = try? Data(contentsOf: index), let s = try? JSONDecoder().decode(Saved.self, from: d) { songs = s.songs.filter { FileManager.default.fileExists(atPath: file($0.value).path) }; waiting = s.waiting; lists = s.lists ?? [:] } }
+    public init() { load() }
+    /// Stops what is downloading.
+    public func stop() { task?.cancel(); task = nil; again?.cancel() }
+    /// Reads what is saved. Where people share a device each has their own, so this runs again when someone else signs in.
+    public func load() { stop(); songs = [:]; waiting = []; lists = [:]; said = ""; if let d = try? Data(contentsOf: index), let s = try? JSONDecoder().decode(Saved.self, from: d) { songs = s.songs.filter { FileManager.default.fileExists(atPath: file($0.value).path) }; waiting = s.waiting; lists = s.lists ?? [:] } }
     private func file(_ i: Item) -> URL { Self.dir.appending(path: i.id + "." + (i.container.isEmpty ? "mp3" : i.container)) }
     public func local(_ i: Item) -> URL? { songs[i.id].map(file) }
     public func cover(_ id: String?) -> URL? { guard let id else { return nil }; let u = Self.dir.appending(path: id + ".img"); return FileManager.default.fileExists(atPath: u.path) ? u : nil }
@@ -41,7 +45,7 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
         for i in ok where songs[i.id] == nil && !waiting.contains(where: { $0.id == i.id }) { waiting.append(i) }; save(); resume()
     }
     /// Fetches any liked songs that aren't on the phone yet, when that is switched on. Formats iPhones can't store are left to stream.
-    public func syncLiked() async throws { guard Store.shared.likedOffline else { return }; let l = try await Api.tracks(LIKED, every: true).filter { Self.native.contains($0.container) }; if l.contains(where: { s in songs[s.id] == nil && !waiting.contains { $0.id == s.id } }) { add(l, whole: LIKED) } }
+    public func syncLiked() async throws { guard Store.shared.likedOffline else { return }; let who = Store.shared.userId, l = try await Api.tracks(LIKED, every: true).filter { Self.native.contains($0.container) }; if who != Store.shared.userId { return }; if l.contains(where: { s in songs[s.id] == nil && !waiting.contains { $0.id == s.id } }) { add(l, whole: LIKED) } }
     public func remove(_ items: [Item]) { for i in items { if let s = songs[i.id] { try? FileManager.default.removeItem(at: file(s)) }; songs[i.id] = nil; waiting.removeAll { $0.id == i.id }; if !songs.values.contains(where: { $0.imageId == i.imageId }), let c = cover(i.imageId) { try? FileManager.default.removeItem(at: c) } }
         lists = lists.filter { _, v in v.ids.contains { id in songs[id] != nil || waiting.contains { $0.id == id } } }; save() }
     /// Takes an album, artist or list off the phone, with any of its songs still on their way.
@@ -55,7 +59,8 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
     public func clear() {
         let old = task; old?.cancel(); again?.cancel(); waiting = []; lists = [:]; songs = [:]; save()
         // The running download has to stop first, or it would leave its file behind.
-        task = Task { await old?.value; for f in (try? FileManager.default.contentsOfDirectory(at: Self.dir, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent != index.lastPathComponent { try? FileManager.default.removeItem(at: f) }; task = nil; resume() }
+        let dir = Self.dir, keep = index.lastPathComponent
+        task = Task { await old?.value; for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent != keep { try? FileManager.default.removeItem(at: f) }; if !Task.isCancelled { task = nil; resume() } }
     }
     public func resume() {
         guard task == nil, !waiting.isEmpty else { return }; again?.cancel()
@@ -65,9 +70,10 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
         var later = Set<String>()
         while !Task.isCancelled, let i = waiting.first(where: { !later.contains($0.id) }) {
             if Store.shared.wifiOnly, Net.shared.metered { error = "Downloads are waiting for Wi-Fi."; return }
+            let dir = Self.dir // The person can change while this waits.
             do {
                 try await fetch(Api.original(i.id), file(i))
-                if let u = Api.image(i.imageId, 1000, i.tag), cover(i.imageId) == nil { try? await Api.picture(Api.request(u))?.write(to: Self.dir.appending(path: i.imageId! + ".img"), options: .atomic) }
+                if let u = Api.image(i.imageId, 1000, i.tag), cover(i.imageId) == nil { try? await Api.picture(Api.request(u))?.write(to: dir.appending(path: i.imageId! + ".img"), options: .atomic) }
                 if Task.isCancelled { return }
                 if waiting.contains(where: { $0.id == i.id }) { waiting.removeAll { $0.id == i.id }; songs[i.id] = i } else { try? FileManager.default.removeItem(at: file(i)) }
                 save(); said = ""
@@ -110,7 +116,7 @@ public let SIMILAR = "Similar songs"
         if found != output { output = found }
         #endif
     }
-    @ObservationIgnored private var player = AVQueuePlayer()
+    @ObservationIgnored public private(set) var player = AVQueuePlayer()
     /// Where the song is right now. `position` only moves twice a second, which is too late for lyrics.
     public var exact: Double { if let aimed { return aimed }; let t = player.currentTime().seconds; return player.currentItem != nil && t.isFinite ? t * 1000 : position }
     /// Where you just jumped to, until the player is there. It reports the old place for a moment, and the seek bar would bounce back.
@@ -129,7 +135,7 @@ public let SIMILAR = "Similar songs"
     public var picked: [Item] { Array(queue.dropFirst(index + 1).prefix { $0.manual }) }
     @ObservationIgnored private var unshuffled: [Item] = []; @ObservationIgnored private var reported: String?; @ObservationIgnored private var watchers: [NSKeyValueObservation] = []; @ObservationIgnored private var sleeper: Task<Void, Never>?; @ObservationIgnored private var art: (String, MPMediaItemArtwork)?; @ObservationIgnored private var ticks = 0
     private struct Saved: Codable { var queue: [Item]; var index: Int; var ms: Double; var source: String }
-    private static let file = URL.applicationSupportDirectory.appending(path: "queue.json")
+    private static var file: URL { Engine.home.appending(path: "queue.json") }
 
     private init() {
         // Both are watched, but only the one in front counts: the other just finishes the old song or waits with the next one.
@@ -147,7 +153,7 @@ public let SIMILAR = "Similar songs"
         n.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] x in self?.ended(x.object as? AVPlayerItem) }
         n.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] x in if let i = x.object as? AVPlayerItem, i !== self?.other.currentItem { self?.failed() } }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        if Engine.controls { try? AVAudioSession.sharedInstance().setCategory(.playback) }
         n.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] x in
             guard let i = x.userInfo, i[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue, AVAudioSession.InterruptionOptions(rawValue: i[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume) else { return }
             // Only if it was the interruption that stopped the music, not you.
@@ -159,11 +165,19 @@ public let SIMILAR = "Similar songs"
         }
         findOutput()
         #endif
+        if Engine.controls { takeControls() }
+        restore()
+    }
+    private func takeControls() {
         let r = MPRemoteCommandCenter.shared()
         r.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }; r.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
         r.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
         r.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }; r.previousTrackCommand.addTarget { [weak self] _ in self?.prev(); return .success }
         r.changePlaybackPositionCommand.addTarget { [weak self] e in self?.seek((e as! MPChangePlaybackPositionCommandEvent).positionTime * 1000); return .success }
+    }
+    /// Puts back what was on when the app last closed.
+    public func restore() {
+        guard queue.isEmpty else { return }
         if let d = try? Data(contentsOf: Self.file), let s = try? JSONDecoder().decode(Saved.self, from: d), s.queue.indices.contains(s.index) { queue = fresh(s.queue); unshuffled = queue; index = s.index; position = s.ms; source = s.source }
     }
     /// Precise, because a jump inside a FLAC file can otherwise land seconds away from where it was meant to.
@@ -229,7 +243,7 @@ public let SIMILAR = "Similar songs"
     }
     private func endFade() { fading?.cancel(); fading = nil; other.pause(); other.removeAllItems(); lined = 0; fade = 1; applyLevel() }
     private func start(_ at: Double = 0) {
-        guard let c = current else { return }; wants = true; dry = 0
+        guard let c = current else { return }; wants = true; dry = 0; Engine.starting()
         #if os(iOS)
         Task.detached { try? AVAudioSession.sharedInstance().setActive(true) } // Can take a while with Bluetooth, and would hold up the screen.
         #endif
@@ -313,15 +327,15 @@ public let SIMILAR = "Similar songs"
     /// Jellyfin measures how loud each song is; quieter playback of loud songs evens them out.
     public func applyLevel() { player.volume = loudness(current) * Float(fade) * Float(volume) / 100 }
     /// Kiku's own volume, 0 to 100, on top of the device's: iOS lets no app change that one. Back to 100 when Kiku restarts, so it's never left quiet.
-    public var volume = 100 { didSet { applyLevel() } }
+    public var volume = 100 { didSet { applyLevel(); if volume != oldValue { Engine.volumed(volume) } } }
     private func loudness(_ i: Item?) -> Float { Store.shared.level ? Float(min(1, max(0.05, pow(10, (i?.gain ?? 0) / 20)))) : 1 }
     private func info() {
         defer { Engine.shows(current, playing || buffering, art.flatMap { $0.0 == current?.imageId ? $0.1 : nil }) }
-        guard let c = current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
+        guard let c = current else { Engine.publish(nil, false); return }
         var d: [String: Any] = [MPMediaItemPropertyTitle: c.name, MPMediaItemPropertyArtist: c.artist, MPMediaItemPropertyAlbumTitle: c.album, MPMediaItemPropertyPlaybackDuration: duration / 1000, MPNowPlayingInfoPropertyElapsedPlaybackTime: position / 1000, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
         if let a = art, a.0 == c.imageId { d[MPMediaItemPropertyArtwork] = a.1 } else if let id = c.imageId {
-            Task { @MainActor in guard let i = await Covers.load(c, 1000), current?.imageId == id, art?.0 != id else { return }; art = (id, MPMediaItemArtwork(boundsSize: i.size) { _ in i }); info() } }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = d
+            Task { @MainActor in guard let i = await Covers.load(c, 1000), current?.imageId == id, art?.0 != id else { return }; art = (id, MPMediaItemArtwork(boundsSize: i.size) { @Sendable _ in i }); info() } }
+        Engine.publish(d, playing || buffering)
     }
     public func play(_ items: [Item], at: Int = 0, from: String = "", shuffled: Bool = false) {
         guard !items.isEmpty else { return }
@@ -330,7 +344,7 @@ public let SIMILAR = "Similar songs"
         start()
     }
     /// After the last song ended, play goes on to anything added since, or plays that song again.
-    public func resume() { if player.currentItem == nil { if dry != 0, dry == current?.uid, index + 1 < queue.count { next() } else { start(position) } } else { wants = true; player.play() } }
+    public func resume() { if player.currentItem == nil { if dry != 0, dry == current?.uid, index + 1 < queue.count { next() } else { start(position) } } else { Engine.starting(); wants = true; player.play() } }
     public func pause() { wants = false; player.pause(); if fade < 1 { endFade() } }
     public func toggle() { playing || buffering ? pause() : resume() }
     public func next() { guard !queue.isEmpty else { return }; if index + 1 < queue.count { index += 1 } else if loop == .all { index = 0 } else { return }; start() }
@@ -373,6 +387,6 @@ public let SIMILAR = "Similar songs"
     public func liked(_ id: String, _ on: Bool) { for n in queue.indices where queue[n].id == id { queue[n].liked = on }; save() }
     /// Minutes until the music stops; 0 means at the end of this song, nil turns it off.
     public func sleep(_ m: Int?) { sleeper?.cancel(); sleepAt = nil; sleepAfterSong = m == 0; if let m, m > 0 { sleepAt = .now + Double(m * 60); sleeper = Task { @MainActor in try? await Task.sleep(for: .seconds(m * 60)); if !Task.isCancelled { pause(); sleepAt = nil } } }; grow() }
-    public func clear() { wants = false; endFade(); player.removeAllItems(); upcoming = nil; queue = []; unshuffled = []; index = 0; reported = nil; sleep(nil); info(); disk.async { try? FileManager.default.removeItem(at: Self.file) } }
-    private func save() { report(); let from = max(0, index - 100); let s = Saved(queue: Array(queue.dropFirst(from).prefix(500)), index: index - from, ms: position, source: source); disk.async { try? JSONEncoder().encode(s).write(to: Self.file, options: .atomic) } }
+    public func clear() { wants = false; endFade(); player.removeAllItems(); upcoming = nil; queue = []; unshuffled = []; index = 0; reported = nil; sleep(nil); info(); let f = Self.file; disk.async { try? FileManager.default.removeItem(at: f) } }
+    private func save() { report(); let from = max(0, index - 100); let s = Saved(queue: Array(queue.dropFirst(from).prefix(500)), index: index - from, ms: position, source: source), f = Self.file; disk.async { try? JSONEncoder().encode(s).write(to: f, options: .atomic) } }
 }

@@ -35,6 +35,8 @@ public struct Device: Identifiable, Equatable {
     @ObservationIgnored private var volumeAt = Date.distantPast; @ObservationIgnored private var late: (String, Int)?; @ObservationIgnored private var turning: Task<Void, Never>?
     private static let settle = 1.5
     private var play: Playback { .shared }
+    /// Forgets the other devices and who was watching, for when someone else signs in.
+    func reset() { hang(); leave(); others = []; error = nil; me = nil; watchers = [:]; told = nil; moving = false; retryAt = .distantPast }
 
     public func start() { Task { var last = Date.now; while true { let t = Date.now; tick(t, t.timeIntervalSince(last)); last = t; try? await Task.sleep(for: .seconds(0.5)) } } }
     private func tick(_ t: Date, _ passed: Double) {
@@ -80,7 +82,8 @@ public struct Device: Identifiable, Equatable {
             case "PlayPause": play.toggle(); case "Pause", "Stop": play.pause(); case "Unpause": play.resume(); case "NextTrack": play.next(); case "PreviousTrack": play.prev()
             case "Seek": play.seek((d["SeekPositionTicks"] as? Double ?? 0) / 10_000); default: break }
         case "Play":
-            let list = try await Api.byIds(d["ItemIds"] as? [String] ?? []).filter { $0.type == "Audio" }
+            let who = Store.shared.userId, list = try await Api.byIds(d["ItemIds"] as? [String] ?? []).filter { $0.type == "Audio" }
+            if who != Store.shared.userId { return }
             switch d["PlayCommand"] as? String { case "PlayNext": play.enqueue(list, next: true); case "PlayLast": play.enqueue(list, next: false); default: play.take(list, at: d["StartIndex"] as? Int ?? 0, ms: (d["StartPositionTicks"] as? Double ?? 0) / 10_000) }
         case "GeneralCommand": switch d["Name"] as? String {
             case "SetRepeatMode": play.loop = Device.loop(a["RepeatMode"] as? String)
@@ -93,14 +96,16 @@ public struct Device: Identifiable, Equatable {
     private func obey(_ o: [String: Any]) async throws {
         // A phone that was asleep gets its messages late. Music shouldn't start long after you asked for it.
         if let t = o["sent"] as? Double, Date.now.timeIntervalSince1970 * 1000 - t > 15_000 { return }
+        let who = Store.shared.userId
         func at(_ k: String) -> Int? { play.queue.firstIndex { $0.uid == o[k] as? Int } }
         switch o["do"] as? String {
         case "play":
             let ids = o["ids"] as? [String] ?? [], mine = Set(o["mine"] as? [Int] ?? []), from = o["at"] as? Int ?? 0
             let got = Dictionary(try await Api.byIds(unique(ids)).map { ($0.id, $0) }) { a, _ in a }
             let list = ids.enumerated().compactMap { n, id in got[id].map { i in var i = i; i.manual = mine.contains(n); return (n, i) } }
+            if who != Store.shared.userId { return }
             play.take(list.map(\.1), at: list.firstIndex { $0.0 >= from } ?? 0, ms: o["ms"] as? Double ?? 0, from: o["from"] as? String ?? "", mixed: o["shuffle"] as? Bool ?? false, go: o["go"] as? Bool ?? true, loop: Self.loop(o["loop"]))
-        case "add": play.enqueue(try await Api.byIds(o["ids"] as? [String] ?? []), next: o["next"] as? Bool ?? false)
+        case "add": let l = try await Api.byIds(o["ids"] as? [String] ?? []); if who == Store.shared.userId { play.enqueue(l, next: o["next"] as? Bool ?? false) }
         case "pause": play.pause(); case "resume": play.resume(); case "next": play.next(); case "prev": play.prev(); case "seek": play.seek(o["ms"] as? Double ?? 0)
         case "jump": if let n = at("uid") { play.jump(n) }
         case "remove": if let u = o["uid"] as? Int { play.remove(uid: u) }
@@ -146,7 +151,7 @@ public struct Device: Identifiable, Equatable {
 
     // Other devices, controlled from this phone
     private func heardFrom(_ o: [String: Any]) async throws {
-        let id = o["from"] as? String, entry = o["entry"] as? String; adopt(o["settings"], ties: true)
+        let id = o["from"] as? String, entry = o["entry"] as? String; if remote?.user == Store.shared.userId { adopt(o["settings"], ties: true) } // Only between devices of one account.
         if let q = (o["queue"] as? [String])?.map({ $0.components(separatedBy: " ") }) {
             var have = Dictionary(queue.map { ($0.id, $0) }) { a, _ in a }; for i in try await Api.byIds(unique(q.map { $0[0] }).filter { have[$0] == nil }) { have[i.id] = i }
             guard remote?.id == id else { return }
@@ -159,7 +164,7 @@ public struct Device: Identifiable, Equatable {
         remote = r
     }
     private func look() { if polling { return }; polling = true; polledAt = .now; Task { defer { polling = false }
-        let asked = Date.now; guard let all = try? await Api.sessions() else { return }; me = all.first { $0.id == Store.shared.deviceId }?.session; let list = all.filter { $0.id != Store.shared.deviceId }
+        let asked = Date.now, who = Store.shared.userId; guard let all = try? await Api.sessions(), who == Store.shared.userId else { return }; me = all.first { $0.id == Store.shared.deviceId }?.session; let list = all.filter { $0.id != Store.shared.deviceId }
         let shown = list.filter(\.open); if others != shown { others = shown }; if moving || asked < hold { return }
         if let r = remote { let n = list.first { $0.id == r.id }
             // Between two songs the server says nothing plays for a moment, so look twice.
