@@ -26,14 +26,21 @@ Then add `implementation("com.personal.kiku:engine")`. In `Application.onCreate`
 `Store`, `Asian`, `Pages`, `Net`, `Downloads`, `Playback` and `Connect`, as Kiku's `MainActivity.kt` does. The app's manifest declares the service
 `com.personal.kiku.PlaybackService` and its foreground-service permissions; copy them from Kiku.
 
+Songs in formats Android can't open (WMA, APE, AIFF and the like) are converted by the server. If the app brings a decoder library for Media3, such as Jellyfin's FFmpeg build, it is used for what the device can't decode.
+
 ## Use it on iPhone, iPad and Mac
 
 iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `import KikuEngine`. When the app starts, set `Engine.servers`, `Engine.changed`,
 `Engine.missed` and `Engine.shows`, then call `Net.shared.start()` and `Connect.shared.start()`. Playing in the background needs the `audio` background mode.
 
-## An app with several people (Apple)
+## An app with several people
 
-Set `Engine.folder` at launch, then sign people in and out with `Store.shared.enter` and `leave`. Each person then has their own settings, queue, downloads and excluded-songs switch, and the engine saves no sign-in itself. An app that has its own lock screen buttons, audio session, film player or volume slider sets `Engine.controls`, `publish`, `starting` and `volumed`; see `Engine.swift`. With nothing set, everything is saved and named as Kiku has it.
+For an app that signs people in itself. Each person then has their own settings, queue, downloads and excluded-songs switch, and the engine saves no sign-in.
+
+- **Android:** after the `init` calls, use `Store.enter` when someone comes in and `Store.leave` when they go. `Host.client` is the app's own name on the server, and `Host.library = false` skips the daily copy of the whole library. Without `Connect.init`, the app isn't one of the devices that share their settings. JellyTV's `Music.kt` is an example.
+- **Apple:** set `Engine.folder` at launch, then use `Store.shared.enter` and `leave`. An app that has its own lock screen buttons, audio session, film player or volume slider sets `Engine.controls`, `publish`, `starting` and `volumed`; see `Engine.swift`.
+
+With nothing set, everything is saved and named as Kiku has it.
 
 ## Volume and shared settings
 
@@ -54,7 +61,7 @@ The messages are `kiku:` with `volume` (`to`) and `settings` (each a value and t
 
 ## Versions, and updating the apps
 
-The version is the one line in `ios/Sources/Version.swift`; Android reads it from there. Each app shows the engine version it was built with: Kiku in Settings > About, RedHUD in its device settings, ReD TV in Settings > About.
+The version is the one line in `ios/Sources/Version.swift`; Android reads it from there. Each app shows the engine version it was built with: Kiku, ReD TV and JellyTV in Settings > About, RedHUD in its device settings.
 
 ```bash
 ./rebuild.sh                      # engine tests, then a build of every app; stops at the first failure
@@ -69,7 +76,7 @@ Add app names (`./rebuild.sh kiku-iphone`) for only those, for example after an 
 - **Last number:** a fix. **Middle number:** something new that apps may use.
 - **First number:** a breaking change, so apps have to change their code. That is anything an app uses that is removed, renamed or starts to need something more (`Host`, `Engine`, `Deck`, `Store`, a new required call at start, a newer Android or iOS), and any change to the names under "Keep these as they are".
 
-**Why the folder next to the apps, and not a package:** the engine has no GitHub repo yet, and this works offline, with one copy of the code and nothing to publish first. The tag check gives what a package version would. Once it is on GitHub, an app can take a fixed version instead: on Android replace `includeBuild` with a repository that has the engine and add the version to `com.personal.kiku:engine`; in Xcode replace the local package with the GitHub address and a version. The `v1.2.3` tags are what Swift packages expect.
+**Why the folder next to the apps, and not a package:** it works offline, with one copy of the code and nothing to publish first, and the tag check gives what a package version would. An app can take a fixed version from GitHub instead: on Android replace `includeBuild` with a repository that has the engine and add the version to `com.personal.kiku:engine`; in Xcode replace the local package with the GitHub address and a version. The `v1.2.3` tags are what Swift packages expect.
 
 ## Keep these as they are
 
@@ -77,7 +84,7 @@ Installed apps find their sign-in, settings, queue and downloads by them:
 
 - the Android package `com.personal.kiku` and the preferences file `kiku`
 - the setting names, file names, and the Keychain item `kiku`
-- the client name `Kiku` and the `kiku:` messages, by which devices recognise each other
+- the client name `Kiku` (in Kiku and RedHUD) and the `kiku:` messages, by which devices recognise each other
 
 An app can put a list of explicit song ids in `explicit.txt`, in its assets (Android) or its bundle (Apple). It isn't part of the engine.
 

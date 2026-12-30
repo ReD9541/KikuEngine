@@ -126,7 +126,7 @@ object Api {
     fun authHeader(): String {
         val token = Store.token?.let { ", Token=\"$it\"" }.orEmpty()
         val device = Store.deviceName.filter { it.code in 32..126 && it != '"' }
-        return "MediaBrowser Client=\"Kiku\", Device=\"$device\", DeviceId=\"${Store.deviceId}\", Version=\"${Host.version}\"$token"
+        return "MediaBrowser Client=\"${Host.client}\", Device=\"$device\", DeviceId=\"${Store.deviceId}\", Version=\"${Host.version}\"$token"
     }
 
     /** Sends a request and reads the answer. Leaving the page stops it. */
@@ -167,11 +167,11 @@ object Api {
     fun request(url: String) = Request.Builder().url(url.toHttpUrlOrNull() ?: throw IOException("no server address")).header("Authorization", authHeader())
 
     private val moving = Mutex()
-    private suspend fun call(method: String, path: String, body: Any? = null): String {
+    private suspend fun call(method: String, path: String, body: Any? = null, auth: String? = null): String {
         if (currentCoroutineContext()[Pages.Only] != null) throw Pages.Missing()
         suspend fun once(): String {
             val rb = if (method == "GET") null else (body?.toString() ?: "").toRequestBody(JSON)
-            val (code, text) = http.ask(Request.Builder().url(url(path)).header("Authorization", authHeader()).method(method, rb).build())
+            val (code, text) = http.ask(Request.Builder().url(url(path)).header("Authorization", auth ?: authHeader()).method(method, rb).build())
             if (code !in 200..299) throw ApiError(code, if (code == 401) "Not signed in" else "The server answered $code")
             back(); return text
         }
@@ -286,8 +286,9 @@ object Api {
         lines(o).takeIf { l -> off < 3_000 && l.count { it.ms != null } > 1 }?.let { off to it }
     }.minByOrNull { it.first }?.second
 
-    suspend fun report(what: String, id: String, ms: Long, more: JSONObject = JSONObject()) = runCatching {
-        call("POST", "/Sessions/Playing$what", more.put("ItemId", id).put("PositionTicks", ms * 10_000).put("CanSeek", true)) }.isSuccess
+    /** [auth] is who played it: they may have left by the time this is sent. */
+    suspend fun report(what: String, id: String, ms: Long, more: JSONObject = JSONObject(), auth: String = authHeader()) = runCatching {
+        call("POST", "/Sessions/Playing$what", more.put("ItemId", id).put("PositionTicks", ms * 10_000).put("CanSeek", true), auth) }.isSuccess
 
     // Playing across devices
     suspend fun sessions() = JSONArray(call("GET", "/Sessions?" + q("controllableByUserId" to Store.userId))).objs().filter { it.optBoolean("SupportsRemoteControl") && "Audio" in it.optJSONArray("PlayableMediaTypes").strings() }.map(Device::from).distinctBy { it.id }

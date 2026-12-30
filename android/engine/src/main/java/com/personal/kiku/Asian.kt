@@ -31,8 +31,11 @@ object Asian {
     var changes by mutableIntStateOf(0); private set
     private lateinit var file: File; private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main); private var job: Job? = null
 
-    fun init(c: android.content.Context) { file = File(c.filesDir, "asian.json"); on = Store.get("noAsian") == "1"; if (on) read(); active = on
-        marked = runCatching { c.assets.open("explicit.txt").bufferedReader().readLines().toHashSet() }.getOrDefault(emptySet()); explicit = Store.get("noExplicit") != "1"; if (!explicit) blocked = marked }
+    fun init(c: android.content.Context) { marked = runCatching { c.assets.open("explicit.txt").bufferedReader().readLines().toHashSet() }.getOrDefault(emptySet()); load() }
+    /** Reads the switches and what was found before, from the storage in use now. */
+    internal fun load() { stop(); file = File(Store.folder, "asian.json"); saved = Saved(); on = Store.get("noAsian") == "1"; if (on) read(); active = on
+        explicit = Store.get("noExplicit") != "1"; blocked = if (explicit) emptySet() else marked }
+    internal fun stop() { job?.cancel(); job = null; progress = null }
     private fun read() {
         val s = runCatching { val o = JSONObject(file.readText()); Saved(o.getString("user"), o.getString("day"), o.getBoolean("ready"), o.getJSONObject("heard").let { h -> h.keys().asSequence().associateWith(h::getInt) }, o.getJSONArray("out").strings().toHashSet(), o.getJSONArray("known").strings().toHashSet()) }.getOrDefault(Saved())
         saved = if (s.user == Store.userId) s else Saved(Store.userId)

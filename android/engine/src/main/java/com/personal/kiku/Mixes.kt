@@ -23,7 +23,10 @@ import kotlin.math.sqrt
 object Mixes {
     data class Friend(val id: String, val name: String)
     private data class Saved(val key: String = "", val list: List<Item> = emptyList(), val with: Map<String, List<Friend>> = emptyMap())
-    private var saved by mutableStateOf(runCatching { read(JSONObject(Store.get("mixes")!!)) }.getOrDefault(Saved()))
+    private var saved by mutableStateOf(load())
+    private fun load() = runCatching { read(JSONObject(Store.get("mixes")!!)) }.getOrDefault(Saved())
+    /** Someone else's storage is in place. */
+    internal fun reset() { made.clear(); saved = load() }
     private val one = Mutex(); private val made = java.util.concurrent.ConcurrentHashMap<String, List<Item>>()
 
     private val owner get() = "1|${Store.userId}|"

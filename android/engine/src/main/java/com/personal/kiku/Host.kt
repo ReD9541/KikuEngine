@@ -9,4 +9,8 @@ object Host {
     var servers = listOf<String>()
     /** How many dB songs are raised after evening out, for a player that is listened to from across the room. */
     var lift = 0f
+    /** The name the server lists this app under. Kiku's devices recognise each other by theirs. */
+    var client = "Kiku"
+    /** Whether the whole library is fetched once a day, for searching and opening pages without a connection. */
+    var library = true
 }

@@ -6,7 +6,8 @@
 set -u
 setopt pipe_fail
 
-# One line per app: name | folder in apps/ | how it is updated (publish, release, iphone, ipad or mac; see `update`).
+# One line per app: name | folder, seen from apps/ | how it is updated (publish, release, branded, iphone, ipad or mac; see `update`).
+# redtv-tv is JellyTV with the branding folder, versions and releases of its own project.
 # RedHUD is first: its publish script stops if it can't get the feed token, before anything else has gone out.
 APPS=(
   'redhud       | RedHUD/android | publish'
@@ -14,12 +15,15 @@ APPS=(
   'kiku-iphone  | Kiku/ios       | iphone'
   'redtv-ipad   | RedTV/ios      | ipad'
   'redtv-mac    | RedTV/mac      | mac'
+  'jellytv      | ../tv/JellyTV  | release'
+  'redtv-tv     | ../tv/JellyTV  | branded'
 )
 
 HERE=${0:A:h} ROOT=${0:A:h:h}
 RELEASE=$ROOT/../redserver/redserver/scripts/release.sh
 RENEW="$HOME/Library/Application Support/AppRenew"
 MAC="/Applications/ReD TV.app"
+BRANDED=$ROOT/../tv/ReD-TV
 export JAVA_HOME=${JAVA_HOME:-"/Applications/Android Studio.app/Contents/jbr/Contents/Home"}
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 
@@ -32,6 +36,8 @@ done
 for a in $picked; do [[ -n ${folder[$a]:-} ]] || { echo "No app called $a. There are: $names"; exit 1 }; done
 (( $#picked )) || picked=($names)
 
+# The git project an app is released from.
+repo() { if [[ $way[$1] == branded ]]; then print -r -- ${BRANDED:A}; else git -C $ROOT/$folder[$1] rev-parse --show-toplevel; fi }
 project() { print -r -- $ROOT/$folder[$1]/*.xcodeproj(:t:r) }
 version() {
   if [[ -f $ROOT/$folder[$1]/gradlew ]]; then sed -n 's/.*versionName = "\(.*\)"/\1/p' $ROOT/$folder[$1]/app/build.gradle.kts
@@ -48,16 +54,17 @@ plan() {
   tagged || problems+="The engine is not the tagged $engine: raise the version in ios/Sources/Version.swift, commit, and run git tag v<version>."
   echo "With engine $engine, this will:"
   for a in $picked; do
-    v=$(version $a) repo=$ROOT/${folder[$a]%%/*}
+    v=$(version $a) repo=$(repo $a)
     case $way[$a] in
       publish) echo "- $a $v: publish to the home server for the tablet's own updater, and install on the tablet if it is connected" ;;
-      release) echo "- $a $v: push ${repo:t} to GitHub, make release v$v there with the APK, and publish it to the home server" ;;
+      release|branded) echo "- $a $v: push ${repo:t} to GitHub, make release v$v there with the APK, and publish it where the app looks for updates" ;;
       iphone|ipad) echo "- $a $v: install on the $way[$a] with renew, which keeps its own copy of the app and of the engine" ;;
       mac) echo "- $a $v: replace $MAC"; pgrep -qf "$MAC/" && problems+="$a: ReD TV is open on this Mac; close it." ;;
     esac
     [[ -z $(git -C $repo status --porcelain) ]] || problems+="$a: ${repo:t} has uncommitted changes."
     [[ $(git -C $repo branch --show-current) == main ]] || problems+="$a: ${repo:t} is not on main."
-    if [[ $way[$a] == (publish|release) ]]; then
+    [[ $way[$a] != branded || -z $(git -C $ROOT/$folder[$a] status --porcelain) ]] || problems+="$a: JellyTV, which it is built from, has uncommitted changes."
+    if [[ $way[$a] == (publish|release|branded) ]]; then
       grep -qF "## [$v]" $repo/CHANGELOG.md || problems+="$a: CHANGELOG.md has no section for $v."
       git -C $repo ls-remote --exit-code --tags origin refs/tags/v$v >/dev/null 2>&1
       case $? in 0) problems+="$a: $v is already released, so nobody would be offered this build. Raise its version." ;; 2) ;; *) problems+="$a: can't ask GitHub which versions are released." ;; esac
@@ -81,7 +88,10 @@ engine_android() { cd $HERE/android && ./gradlew -q testDebugUnitTest }
 engine_apple() { sh $HERE/ios/Tests/run.sh && cd $HERE && swift test }
 build() {
   cd $ROOT/$folder[$1] || return 1
-  if [[ -f gradlew ]]; then ./gradlew -q assembleRelease; return; fi
+  if [[ -f gradlew ]]; then
+    # Kept apart, because JellyTV and ReD TV are built in the same place and ReD TV's private addresses must never be in JellyTV's release.
+    ./gradlew -q assembleRelease ${${(M)way[$1]:#branded}:+-Pbranding=$BRANDED/branding} && cp app/build/outputs/apk/release/app-release.apk $LOGS/$1.apk; return
+  fi
   local to='generic/platform=iOS Simulator'; [[ $way[$1] == mac ]] && to='generic/platform=macOS'
   xcodebuild -quiet -project $(project $1).xcodeproj -scheme $(project $1) -configuration Release -destination $to CODE_SIGNING_ALLOWED=NO build
 }
@@ -103,10 +113,10 @@ mac() {
     ditto "$at/out/Build/Products/Release/${MAC:t}" $MAC.new && rm -rf $MAC && mv $MAC.new $MAC && rm -rf $at
 }
 update() {
-  local repo=$ROOT/${folder[$1]%%/*}
+  local repo=$(repo $1)
   case $way[$1] in
     publish) $repo/publish.sh ;;
-    release) $RELEASE $repo $(version $1) $ROOT/$folder[$1]/app/build/outputs/apk/release/app-release.apk ;;
+    release|branded) $RELEASE $repo $(version $1) $LOGS/$1.apk ;;
     iphone|ipad) renewed $1 ;;
     mac) mac $1 ;;
   esac

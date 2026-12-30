@@ -25,6 +25,9 @@ import java.util.UUID
 /** Sign-in and settings, kept in the app's private storage. */
 object Store {
     private lateinit var p: SharedPreferences
+    private lateinit var app: Context
+    /** Where downloads and the like are kept: the app's own folder, or one per person (see [enter]). */
+    internal lateinit var folder: File; private set
     lateinit var deviceId: String
     /** What this phone is called in the list of devices: your own name for it, or the one from its settings. */
     var deviceName by mutableStateOf("Android"); private set
@@ -62,13 +65,37 @@ object Store {
     var recents by mutableStateOf(listOf<Item>()); private set
 
     fun init(c: Context) {
-        p = c.getSharedPreferences("kiku", Context.MODE_PRIVATE)
+        app = c; alone()
         deviceId = p.getString("device", null) ?: UUID.randomUUID().toString().also { p.edit().putString("device", it).apply() }
         deviceName = p.getString("name", null) ?: android.provider.Settings.Global.getString(c.contentResolver, "device_name")?.takeIf { n -> n.any { it.code in 33..126 } } ?: android.os.Build.MODEL
         servers = (p.getString("servers", null)?.lines() ?: Host.servers).filter { it.toHttpUrlOrNull() != null }
         base = p.getString("base", null)?.takeIf { it in servers } ?: servers.firstOrNull().orEmpty()
         userId = p.getString("userId", "")!!; userName = p.getString("userName", "")!!
         token = p.getString("token", null)
+        load()
+    }
+    private fun alone() { p = app.getSharedPreferences("kiku", Context.MODE_PRIVATE); folder = app.filesDir }
+    /**
+     * For an app that signs people in itself: puts one person's sign-in, settings, queue and downloads in place. The sign-in isn't saved here, so call this each time.
+     * Called again for the same person, it only takes over the new sign-in and the music plays on. Call it after `init` of everything that is used.
+     */
+    fun enter(user: String, name: String, token: String?, base: String, servers: List<String>, device: String, deviceName: String) {
+        val same = this.token != null && userId == user
+        if (!same) leave()
+        userId = user; userName = name; deviceId = device; this.deviceName = deviceName; this.servers = servers; this.base = base; this.token = token
+        if (same) return Playback.refresh()
+        val own = user.filter { it.isLetterOrDigit() } // The server chose it, and it becomes a file name.
+        p = app.getSharedPreferences("kiku@$own", Context.MODE_PRIVATE); folder = File(app.filesDir, "people/$own").apply { mkdirs() }
+        load(); Asian.load(); Downloads.load(); Mixes.reset(); Playback.restore(); Downloads.resume()
+    }
+    /** Someone is done: their music stops, and nothing of theirs goes on by itself. */
+    fun leave() {
+        if (token == null) return
+        Downloads.stop(); Asian.stop(); Playback.leave(::alone); Connect.reset()
+        token = null; userId = ""; userName = ""; online = null
+        load(); Asian.load(); Downloads.load(); Mixes.reset()
+    }
+    private fun load() {
         level = p.getBoolean("level", true); gapless = p.getBoolean("gapless", true); wifiOnly = p.getBoolean("wifiOnly", true)
         crossfade = p.getInt("crossfade", 6); homeKbps = p.getInt("home", 0); awayKbps = p.getInt("away", 0)
         tone = p.getString("tone", "auto")!!; lookId = p.getString("look", "kiku")!!; if ("tone" !in p) { if (lookId == "kiku") { useLook("neutral"); useTone("night") } else if (lookId == "haruki") useTone("day") } // The old black look became Neutral at night, and Haruki used to have only its day colours.
@@ -165,10 +192,16 @@ object Downloads {
     private var job: Job? = null; private var again: Job? = null
 
     fun init(c: Context) {
-        dir = File(c.filesDir, "music").apply { mkdirs() }
-        index = File(c.filesDir, "downloads.json")
+        load()
         // Covers that were saved half-finished by an older version: without them the server's copy is shown.
+        val dir = dir
         Thread { dir.listFiles { f -> f.name.endsWith(".img") }?.forEach { runCatching { if (!Api.whole(it.readBytes())) it.delete() } } }.start()
+    }
+    /** Reads what is saved in the storage in use now. */
+    internal fun load() {
+        stop(); songs.clear(); waiting.clear(); lists.clear(); error = null; said = ""
+        dir = File(Store.folder, "music").apply { mkdirs() }
+        index = File(Store.folder, "downloads.json")
         runCatching {
             val o = JSONObject(index.readText())
             o.optJSONArray("done").objs().map(Item::saved).filter { file(it.id).exists() }.forEach { songs[it.id] = it }
@@ -176,6 +209,8 @@ object Downloads {
             o.optJSONArray("lists").objs().forEach { l -> Item.saved(l.getJSONObject("item")).let { lists[it.id] = it to l.optJSONArray("ids").strings() } }
         }
     }
+    /** What is still on its way waits for the next time. */
+    internal fun stop() { job?.cancel(); job = null; again?.cancel() }
     private fun file(id: String) = File(dir, id)
     fun local(id: String): File? = file(id).takeIf { songs.containsKey(id) && it.exists() }
     fun cover(imageId: String?): File? = imageId?.let { File(dir, "$it.img") }?.takeIf { it.exists() }
