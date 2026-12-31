@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "KikuEngine"
-include(":engine")
+include(":engine", ":tv")

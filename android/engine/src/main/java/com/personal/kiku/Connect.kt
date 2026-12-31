@@ -58,7 +58,7 @@ object Connect {
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
     /** Only an app that calls [init] is one of the devices that share their settings. */
-    private var joined = false
+    var joined = false; private set
     fun init() { joined = true; scope.launch { var last = now(); while (true) { val t = now(); tick(t, t - last); last = t; delay(500) } } }
     private fun tick(t: Long, passed: Long) {
         remote?.let { if (it.playing) position = (position + passed).coerceAtMost(it.item?.durationMs?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE) }
@@ -140,7 +140,7 @@ object Connect {
     fun tellSettings(ask: Boolean = false) {
         if (!joined || Store.token == null) return; tellAll()
         scope.launch { order.withLock { runCatching {
-            val all = Api.sessions(); val text = settings(if (ask) all.find { it.id == Store.deviceId }?.session else null)
+            val all = Api.sessions(); val text = settings(if (ask) all.find { it.kiku && it.id == Store.deviceId }?.session else null)
             all.filter { it.kiku && it.open && it.id != Store.deviceId && it.user == Store.userId }.forEach { runCatching { Api.tell(it.session, text) } }
         } } }
     }
@@ -175,7 +175,7 @@ object Connect {
         remote = remote?.copy(volume = if (busy) remote?.volume else v, tunes = o.has("settings"), item = queue[n], entry = entry, playing = o.optBoolean("playing"), loop = o.optInt("loop"), shuffle = o.optBoolean("shuffle"))
     }
     private fun look() { if (polling) return; polling = true; polledAt = now(); scope.launch { try {
-        val asked = now(); val all = Api.sessions(); me = all.find { it.id == Store.deviceId }?.session; val list = all.filter { it.id != Store.deviceId }; others = list.filter { it.open }; if (moving || asked < hold) return@launch
+        val asked = now(); val all = Api.sessions(); me = all.find { it.kiku && it.id == Store.deviceId }?.session; val list = all.filter { it.id != Store.deviceId }; others = list.filter { it.open }; if (moving || asked < hold) return@launch
         val r = remote
         if (r != null) { val n = list.find { it.id == r.id }; // Between two songs the server says nothing plays for a moment, so look twice.
             if (n?.item != null) { empty = 0; follow(n) } else if (n == null || ++empty > 1) { empty = 0; leave() } }

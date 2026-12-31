@@ -129,7 +129,7 @@ public struct Device: Identifiable, Equatable {
     func tellSettings(ask: Bool = false) {
         if Store.shared.token == nil { return }; tellAll()
         let before = line; line = Task { await before?.value; guard let all = try? await Api.sessions() else { return }
-            let text = settings(ask ? all.first { $0.id == Store.shared.deviceId }?.session : nil)
+            let text = settings(ask ? all.first { $0.kiku && $0.id == Store.shared.deviceId }?.session : nil)
             for d in all where d.kiku && d.open && d.id != Store.shared.deviceId && d.user == Store.shared.userId { try? await Api.tell(d.session, text) } }
     }
     private func adopt(_ theirs: Any?, ties: Bool) {
@@ -164,7 +164,7 @@ public struct Device: Identifiable, Equatable {
         remote = r
     }
     private func look() { if polling { return }; polling = true; polledAt = .now; Task { defer { polling = false }
-        let asked = Date.now, who = Store.shared.userId; guard let all = try? await Api.sessions(), who == Store.shared.userId else { return }; me = all.first { $0.id == Store.shared.deviceId }?.session; let list = all.filter { $0.id != Store.shared.deviceId }
+        let asked = Date.now, who = Store.shared.userId; guard let all = try? await Api.sessions(), who == Store.shared.userId else { return }; me = all.first { $0.kiku && $0.id == Store.shared.deviceId }?.session; let list = all.filter { $0.id != Store.shared.deviceId }
         let shown = list.filter(\.open); if others != shown { others = shown }; if moving || asked < hold { return }
         if let r = remote { let n = list.first { $0.id == r.id }
             // Between two songs the server says nothing plays for a moment, so look twice.

@@ -42,3 +42,21 @@ suspend fun detail(start: Item, part: (Detail) -> Unit = {}): Detail = coroutine
         else -> { val songs = async { Api.tracksOf(start) }; val l = songs.await(); Detail(Mixes.fresh(i.await()), l) }
     }
 }
+
+/** What something is, for the line under its name. */
+fun kind(i: Item) = when (i.type) { "MusicArtist" -> "Artist"; "Playlist" -> if (i.count > 0) "Playlist • ${tally(i.count)}" else "Playlist"; "MusicGenre", "Genre" -> "Genre"; "MusicAlbum" -> i.artist.ifEmpty { "Album" }; "Mix" -> i.artist; "Liked", "Saved" -> if (i.count > 0) "Playlist • ${tally(i.count)}" else "Playlist"; else -> i.artist }
+fun tagged(i: Item) = when (i.type) { "MusicAlbum" -> listOf("Album", i.artist).filter { it.isNotEmpty() }.joinToString(" • "); "Audio" -> "Song • ${i.artist}"; else -> kind(i) }
+
+/** One page of the library for a filter and an order, with excluded songs still in it so the pages can be counted. "Recents" puts what you opened last on top. */
+suspend fun libraryPage(kind: String, sort: String, find: String?, start: Int, most: Int = 100): List<Item> {
+    val by = when (sort) { "A to Z" -> "SortName"; "Artist" -> "AlbumArtist,SortName"; "Most played" -> "PlayCount,SortName"; else -> if (kind == "Songs" && sort == "Recents") "DatePlayed" else "DateCreated" }; val desc = sort != "A to Z" && sort != "Artist"
+    val type = when (kind) { "Playlists" -> "Playlist"; "Albums" -> "MusicAlbum"; "Songs" -> "Audio"; else -> "Playlist,MusicAlbum" }
+    val first = if (start > 0 || find != null) emptyList() else if (sort == "Recents") Asian.keep(Store.recents).filter { it.type != "Liked" && it.type != "Audio" && (kind == "" || (kind == "Playlists" && it.type == "Playlist") || (kind == "Artists" && it.type == "MusicArtist") || (kind == "Albums" && it.type == "MusicAlbum")) }
+        else if (sort == "Most played" && kind != "Songs" && kind != "Playlists") Api.items("Audio", "PlayCount", true, 400, filters = "IsPlayed").let { top ->
+            // The server only counts plays per song, so albums and artists are ranked by adding their songs up.
+            fun rank(key: (Item) -> String?) = top.filter { key(it) != null }.groupBy { key(it)!! }.entries.sortedByDescending { e -> e.value.sumOf { it.plays } }.map { it.key }.take(60)
+            Api.byIds(rank { if (kind == "Artists") it.artistId else it.albumId }) } else emptyList()
+    val page = if (kind == "Artists") Api.artists(find, most, start, every = true) else Api.items(type, by, desc, most, start, find, every = true)
+    val new = page.associateBy { it.id } // Recents were saved when opened; the server's copy has today's name and song count.
+    return first.map { new[it.id] ?: it } + page
+}

@@ -1,6 +1,6 @@
 # KikuEngine
 
-The music player behind [Kiku](../../../Kiku), without any screens: for apps that play from your own Jellyfin server, on Android, iPhone, iPad and Mac.
+The music player behind [Kiku](../../../Kiku), with a ready-made music section for TV apps: for apps that play from your own Jellyfin server, on Android, iPhone, iPad and Mac.
 
 ## What it holds
 
@@ -10,6 +10,8 @@ The music player behind [Kiku](../../../Kiku), without any screens: for apps tha
 | Sign-in, server and library | `Api`, `Pages`, `Lists`, `Kept`, `Credits`, `Mixes` | the same, plus `Covers` |
 | Settings | `Store`, `Asian` (songs to leave out) | `Store` in `Api`, `Asian` |
 | Playing across devices | `Connect`, `Shared` | `Connect`, `Shared` |
+| Menus, hearts and settings, the same in every app | `Acts` (`acts`, `Likes`, `options`) | |
+| Music screens for a TV, made for the remote | the `tv` module: `TvMusic`, `Kit` | |
 | What the app gives it | `Host` | `Engine` |
 
 `Deck` is what screens should use: it controls this device's music, or another device's when that is where it plays.
@@ -28,6 +30,17 @@ Then add `implementation("com.personal.kiku:engine")`. In `Application.onCreate`
 
 Songs in formats Android can't open (WMA, APE, AIFF and the like) are converted by the server. If the app brings a decoder library for Media3, such as Jellyfin's FFmpeg build, it is used for what the device can't decode.
 
+### A whole music section on a TV
+
+Ask for `com.personal.kiku:tv` instead. The engine then draws the music tab, pages, player, menus and dialogs, so a feature added here reaches every TV app with its next build. The app only lends its look:
+
+1. Write a `Kit`: your buttons, cards, colours, dialogs, and how to go to a page and back.
+2. Make one `TvMusic(kit)`. Show `Section()` as the music tab and `Page(place)` for each `Place` that `Kit.go` is given, and call `Watch()` and `Windows()` once, on top of everything.
+3. In your settings, draw one row for each of `options()`.
+4. Count `Connect.screens` up in `onStart` and down in `onStop`, so other devices can find the TV.
+
+JellyTV's `MusicKit.kt` is a complete example.
+
 ## Use it on iPhone, iPad and Mac
 
 iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `import KikuEngine`. When the app starts, set `Engine.servers`, `Engine.changed`,
@@ -37,7 +50,7 @@ iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `impo
 
 For an app that signs people in itself. Each person then has their own settings, queue, downloads and excluded-songs switch, and the engine saves no sign-in.
 
-- **Android:** after the `init` calls, use `Store.enter` when someone comes in and `Store.leave` when they go. `Host.client` is the app's own name on the server, and `Host.library = false` skips the daily copy of the whole library. Without `Connect.init`, the app isn't one of the devices that share their settings. JellyTV's `Music.kt` is an example.
+- **Android:** after the `init` calls, use `Store.enter` when someone comes in and `Store.leave` when they go. `Host.client` is the app's own name on the server, and has to stay `Kiku` for an app whose music other devices should control. `Host.library = false` skips the daily copy of the whole library, `Host.saves = false` leaves out downloads, and `Host.joins = false` makes the device play its own music until someone turns on Share stream. Without `Connect.init`, the app isn't one of the devices that share their settings. JellyTV's `Music.kt` is an example.
 - **Apple:** set `Engine.folder` at launch, then use `Store.shared.enter` and `leave`. An app that has its own lock screen buttons, audio session, film player or volume slider sets `Engine.controls`, `publish`, `starting` and `volumed`; see `Engine.swift`.
 
 With nothing set, everything is saved and named as Kiku has it.

@@ -86,14 +86,14 @@ object Store {
         if (same) return Playback.refresh()
         val own = user.filter { it.isLetterOrDigit() } // The server chose it, and it becomes a file name.
         p = app.getSharedPreferences("kiku@$own", Context.MODE_PRIVATE); folder = File(app.filesDir, "people/$own").apply { mkdirs() }
-        load(); Asian.load(); Downloads.load(); Mixes.reset(); Playback.restore(); Downloads.resume()
+        load(); Asian.load(); Downloads.load(); Mixes.reset(); Likes.reset(); Playback.restore(); Downloads.resume()
     }
     /** Someone is done: their music stops, and nothing of theirs goes on by itself. */
     fun leave() {
         if (token == null) return
         Downloads.stop(); Asian.stop(); Playback.leave(::alone); Connect.reset()
         token = null; userId = ""; userName = ""; online = null
-        load(); Asian.load(); Downloads.load(); Mixes.reset()
+        load(); Asian.load(); Downloads.load(); Mixes.reset(); Likes.reset()
     }
     private fun load() {
         level = p.getBoolean("level", true); gapless = p.getBoolean("gapless", true); wifiOnly = p.getBoolean("wifiOnly", true)
@@ -101,7 +101,7 @@ object Store {
         tone = p.getString("tone", "auto")!!; lookId = p.getString("look", "kiku")!!; if ("tone" !in p) { if (lookId == "kiku") { useLook("neutral"); useTone("night") } else if (lookId == "haruki") useTone("day") } // The old black look became Neutral at night, and Haruki used to have only its day colours.
         startTab = p.getString("startTab", "Home")!!
         endless = p.getBoolean("endless", true); saver = p.getBoolean("saver", false); likedOffline = p.getBoolean("likedOffline", false); lyrics = p.getBoolean("lyrics", true)
-        awake = p.getBoolean("awake", true); shared = p.getBoolean("shared", true); together = p.getBoolean("together", true); quiet = p.getBoolean("quiet", false)
+        awake = p.getBoolean("awake", true); shared = p.getBoolean("shared", true); together = p.getBoolean("together", Host.joins); quiet = p.getBoolean("quiet", false)
         recents = runCatching { JSONArray(p.getString("recents", "[]")).objs().map(Item::saved) }.getOrDefault(emptyList())
     }
     /** Saves the addresses, or says which one can't be right and leaves everything as it was. The one in use changes once a new one answers. */
