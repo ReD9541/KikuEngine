@@ -1,6 +1,6 @@
 # KikuEngine
 
-The music player behind [Kiku](../../../Kiku), with a ready-made music section for TV apps: for apps that play from your own Jellyfin server, on Android, iPhone, iPad and Mac.
+The music player behind [Kiku](../../../Kiku), with ready-made music screens for TV, iPad and Mac apps: for apps that play from your own Jellyfin server, on Android, iPhone, iPad and Mac.
 
 ## What it holds
 
@@ -10,8 +10,8 @@ The music player behind [Kiku](../../../Kiku), with a ready-made music section f
 | Sign-in, server and library | `Api`, `Pages`, `Lists`, `Kept`, `Credits`, `Mixes` | the same, plus `Covers` |
 | Settings | `Store`, `Asian` (songs to leave out) | `Store` in `Api`, `Asian` |
 | Playing across devices | `Connect`, `Shared` | `Connect`, `Shared` |
-| Menus, hearts and settings, the same in every app | `Acts` (`acts`, `Likes`, `options`) | |
-| Music screens for a TV, made for the remote | the `tv` module: `TvMusic`, `Kit` | |
+| Menus, hearts and settings, the same in every app | `Acts` (`acts`, `Likes`, `options`) | `MusicUi` (`acts`, `options`), in `KikuMusic` |
+| Music screens | for a TV and its remote, the `tv` module: `TvMusic`, `Kit` | for iPad and Mac, `KikuMusic`: `MusicTab`, `MusicPage`, `Kit` |
 | What the app gives it | `Host` | `Engine` |
 
 `Deck` is what screens should use: it controls this device's music, or another device's when that is where it plays.
@@ -45,6 +45,18 @@ JellyTV's `MusicKit.kt` is a complete example.
 
 iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `import KikuEngine`. When the app starts, set `Engine.servers`, `Engine.changed`,
 `Engine.missed` and `Engine.shows`, then call `Net.shared.start()` and `Connect.shared.start()`. Playing in the background needs the `audio` background mode.
+
+### The music screens on iPad and Mac
+
+Take the product `KikuMusic` instead; it brings the engine along. It draws the music tab, pages, bar, player, menus, questions and settings, so a feature added here reaches every app with its next build. The app only lends its look:
+
+1. Write a `Kit`: your colours and fonts (`Style`), buttons, rows and pictures, and how to go to a page. Set `MusicUi.kit` at launch.
+2. Show `MusicTab()` as the music tab and `MusicPage(start:)` for each item that `Kit.go` is given.
+3. Put `.modifier(Listening(front:))` on every page, for the bar and the player, and `.modifier(MusicAsks())` once around them all.
+4. Put `MusicSettings()` in your settings form. On a Mac, show `MiniPlayer` in a small window of its own.
+5. Call `MusicUi.shared.enter()` when someone comes in and `leave()` when they go.
+
+RedTV's `ios/RedTV/Kiku/Host.swift` is a complete example, for both iPad and Mac.
 
 ## An app with several people
 

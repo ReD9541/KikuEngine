@@ -18,6 +18,8 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
         var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v); return u
     }
     private var index: URL { Self.dir.appending(path: "index.json") }
+    /// Whether someone has songs saved here to play without a connection, in an app with several people.
+    public nonisolated static func saved(by id: String) -> Bool { Engine.folder.map { FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: $0).appending(path: id).appending(path: "music/index.json").path) } ?? false }
     /// Formats iPhones can play as they are; anything else is converted by the server while streaming.
     public nonisolated static let native: Set = ["flac", "mp3", "m4a", "aac", "wav", "alac", "aiff", "mp4"]
     public init() { load() }
