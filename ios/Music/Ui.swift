@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// Likes, playlists, questions and messages of the music pages. Set `kit` at launch, before anything of the music is drawn.
+@Observable @MainActor public final class MusicUi { public static let shared = MusicUi()
+    @ObservationIgnored public static var kit: (any Kit)!
+    /// Goes up whenever playlists or likes change, so lists reload.
+    public var version = 0
+    /// Whether the big player covers the page.
+    public var playerOpen = false
+    public private(set) var lists: [Item] = []
+    /// What is being asked: a name for a new playlist with these songs or for this one, whether to delete one, and whose credits to show.
+    public var naming: [Item]?; public var renaming: Item?; public var dropping: Item?; public var credits: Item?
+    private var likes: [String: Bool] = [:]; @ObservationIgnored private var started = false
+    /// Someone came in, after `Store.enter`.
+    public func enter() { likes = [:]; lists = []; Playback.shared.restore(); Asian.shared.run(); if !started { started = true; Net.shared.start(); Connect.shared.start() }
+        Task { await Pages.trim(); if await Api.connect() { lists = (try? await Api.items("Playlist", limit: 300)) ?? lists; Downloads.shared.resume(); await checkLikes(); try? await Downloads.shared.syncLiked(); await Kept.refresh() } } }
+    public func leave() { playerOpen = false; Store.shared.leave() }
+    public func open(_ i: Item) { if i.type == "Audio" { return Deck.shared.play([i], from: i.album) }; if ["MusicAlbum", "MusicArtist", "Playlist", "Liked"].contains(i.type) { Store.shared.seen(i) }; playerOpen = false; Self.kit.go(i) }
+    public func openAlbum(_ i: Item) { guard let id = i.albumId else { return }; var a = Item(id: id, name: i.album, type: "MusicAlbum", artist: i.artist, imageId: i.imageId); a.artistId = i.artistId; a.tag = i.tag; open(a) }
+    public func openArtist(_ i: Item) { guard let id = i.artistId else { return }; open(Item(id: id, name: i.main, type: "MusicArtist", imageId: id)) }
+    func say(_ s: String) { Self.kit.say(s) }
+    /// Does something on the server and says how it went.
+    public func run(_ done: String? = nil, _ f: @escaping @MainActor () async throws -> Void) { Task { do { try await f(); if let done { say(done) } } catch is CancellationError {} catch { say(error is ApiError ? error.localizedDescription : "Can't reach your server.") } } }
+    public func liked(_ i: Item) -> Bool { likes[i.id] ?? i.liked }
+    public func like(_ i: Item) { let on = !liked(i); run { try await Api.like(i.id, on); self.likes[i.id] = on; Playback.shared.liked(i.id, on); self.version += 1; self.say(i.type == "MusicArtist" ? (on ? "Following \(i.name)" : "Not following \(i.name) any more") : i.type != "Audio" ? (on ? "Saved" : "Removed from saved") : on ? "Added to \(Engine.liked)" : "Removed from \(Engine.liked)"); if on, i.type == "Audio" { try? await Downloads.shared.syncLiked() } } }
+    /// Likes every song of a playlist that isn't liked yet. If it stops halfway, doing it again carries on.
+    func likeAll(_ p: Item) { run {
+        var had = Set<String>(); let l = try await Api.tracks(p, every: true).filter { $0.type == "Audio" && !self.liked($0) && had.insert($0.id).inserted }; if l.isEmpty { return self.say("All of these are in \(Engine.liked) already.") }
+        self.say("Adding \(tally(l.count)) to \(Engine.liked)…"); defer { self.version += 1 }
+        for n in stride(from: 0, to: l.count, by: 8) { let some = l[n..<min(n + 8, l.count)]
+            try await withThrowingTaskGroup(of: Void.self) { g in for s in some { g.addTask { try await Api.like(s.id, true) } }; try await g.waitForAll() }
+            for s in some { self.likes[s.id] = true; Playback.shared.liked(s.id, true) } }
+        self.say("Added \(tally(l.count)) to \(Engine.liked)"); try? await Downloads.shared.syncLiked() } }
+    /// The queue and recent things were kept with the hearts they had back then, so the server is asked once at the start.
+    private func checkLikes() async { let d = Deck.shared, kept = d.queue.dropFirst(max(0, d.index - 5)).prefix(100) + Store.shared.recents.filter { $0.type != "Liked" }; let now = (try? await Api.byIds(Array(Set(kept.map(\.id))))) ?? []; for i in now where i.type == "Audio" && likes[i.id] == nil { likes[i.id] = i.liked }; Store.shared.repaint(now) }
+    func relist() async { if let l = try? await answer({ try await Api.items("Playlist", limit: 300) }) { lists = l } }
+    func add(_ l: [Item], to p: Item) { run("Added to \(p.name)") { try await Api.add(l.map(\.id), to: p.id); self.version += 1 } }
+    func mix(_ i: Item) { run { let l = try await i.type == "MusicArtist" ? Api.artistMix(i.id) : Api.mix(i.id); if l.isEmpty { return self.say("Nothing found that goes with this.") }; Deck.shared.play(l.filter { $0.type == "Audio" }, from: i.name + " mix") } }
+    func play(_ i: Item, shuffled: Bool = false) { run { Deck.shared.play(try await Api.tracks(i), from: i.name, shuffled: shuffled) } }
+}
+/// The server's answer, or the copy kept from last time when it can't be reached.
+@MainActor func answer<D>(_ f: () async throws -> D) async throws -> D { do { return try await f() } catch let e where !(e is ApiError) && !(e is CancellationError) { do { return try await Pages.$only.withValue(true) { try await f() } } catch { throw e } } }
+
+/// One line of a menu. With `more` it opens another menu.
+public struct Act: Identifiable { public let id: String, name: String, icon: String; public var danger = false; public var more: [[Act]] = []; public var run: @MainActor () -> Void = {} }
+extension MusicUi {
+    /// Everything that can be done with a song, album, artist, playlist, mix or genre, in groups. `list` is the playlist a song is in, `uid` its place in the queue.
+    /// A line added here shows up in every app that uses it.
+    public func acts(_ i: Item, list: Item? = nil, uid: Int? = nil) -> [[Act]] {
+        let song = i.type == "Audio", artist = i.type == "MusicArtist", down = Downloads.shared, on = liked(i)
+        func songs(_ f: @escaping @MainActor ([Item]) -> Void) { run { let l = try await Api.tracks(i); if l.isEmpty { return self.say("No songs here.") }; f(l) } }
+        var play: [Act] = [], keep: [Act] = [], go: [Act] = [], edit: [Act] = []
+        if !song { play += [Act(id: "play", name: "Play", icon: "play") { self.play(i) }, Act(id: "shuffle", name: "Shuffle", icon: "shuffle") { self.play(i, shuffled: true) }] }
+        play += [Act(id: "next", name: "Play next", icon: "text.insert") { songs { Deck.shared.enqueue($0, next: true); self.say("Playing next") } }, Act(id: "queue", name: "Add to queue", icon: "text.append") { songs { Deck.shared.enqueue($0, next: false); self.say("Added to the queue") } }]
+        if let uid { play.append(Act(id: "unqueue", name: "Remove from queue", icon: "minus.circle") { Deck.shared.remove(uid: uid) }) }
+        if i.saves { keep.append(Act(id: "like", name: artist ? (on ? "Stop following" : "Follow") : on ? (song ? "Unlike" : "Remove from saved") : song ? "Like" : "Save", icon: on ? "heart.slash" : "heart") { self.like(i) }) }
+        keep.append(Act(id: "playlist", name: "Add to playlist", icon: "text.badge.plus", more: [[Act(id: "new", name: "New playlist…", icon: "") { songs { self.naming = $0 } }], lists.filter { $0.id != i.id }.map { p in Act(id: p.id, name: p.name, icon: "") { songs { self.add($0, to: p) } } }]))
+        if ["Audio", "MusicAlbum", "MusicArtist"].contains(i.type) { keep.append(Act(id: "mix", name: "Start a mix", icon: "sparkles") { self.mix(i) }) }
+        if !["Mix", "MusicGenre", "Genre"].contains(i.type) { keep.append(down.has(i) ? Act(id: "download", name: "Remove download", icon: "trash") { down.drop(i) } : Act(id: "download", name: "Download", icon: "arrow.down.circle") { songs { down.add($0, whole: song ? nil : i) } }) }
+        if song { if i.albumId != nil { go.append(Act(id: "album", name: "Go to album", icon: "square.stack") { self.openAlbum(i) }) }; go.append(Act(id: "credits", name: "Credits", icon: "person.text.rectangle") { self.credits = i }) }
+        if song || i.type == "MusicAlbum", i.artistId != nil { go.append(Act(id: "artist", name: "Go to artist", icon: "music.mic") { self.openArtist(i) }) }
+        if let list, list.type == "Playlist", let e = i.entryId { go.append(Act(id: "remove", name: "Remove from \(list.name)", icon: "minus.circle") { self.run("Removed from \(list.name)") { try await Api.remove(e, from: list.id); self.version += 1 } }) }
+        if i.type == "Playlist" { go.append(Act(id: "likeall", name: "Add all to \(Engine.liked)", icon: "heart.text.square") { self.likeAll(i) }); edit = [Act(id: "rename", name: "Rename…", icon: "pencil") { self.renaming = i }, Act(id: "delete", name: "Delete playlist…", icon: "trash", danger: true) { self.dropping = i }] }
+        return [play, keep, go, edit].filter { !$0.isEmpty }
+    }
+}
+
+/// One music setting: a switch, or a choice of numbers with their names. `about` explains it.
+public struct Option: Identifiable { public enum Kind { case toggle(Bool, @MainActor (Bool) -> Void), pick(Int, [(Int, String)], @MainActor (Int) -> Void) }
+    public let id: String, name: String; public var about: String?; public let kind: Kind }
+public struct Options: Identifiable { public let id: String, name: String, rows: [Option]; public var about: String? }
+/// The music settings, in groups. One added here shows up in every app that draws them.
+@MainActor public func options() -> [Options] { let s = Store.shared, asian = Asian.shared
+    func kbps(_ l: [Int]) -> [(Int, String)] { [(0, "Original")] + l.map { ($0, "\($0) kbps") } }
+    return [
+        Options(id: "sound", name: "Sound", rows: [
+            Option(id: "quality", name: "Streaming quality", kind: .pick(s.homeKbps, kbps([320, 256, 192, 128, 96])) { s.homeKbps = $0 }),
+            Option(id: "saver", name: "Use less data on a phone's hotspot", kind: .toggle(s.saver) { s.saver = $0 }),
+            Option(id: "crossfade", name: "Crossfade", kind: .pick(s.crossfade, [(0, "Off")] + [2, 4, 6, 8, 10, 12].map { ($0, "\($0) seconds") }) { s.crossfade = $0 }),
+            Option(id: "gapless", name: "Keep albums gapless", kind: .toggle(s.gapless) { s.gapless = $0 }),
+            Option(id: "level", name: "Even out the volume", kind: .toggle(s.level) { s.level = $0 }),
+            Option(id: "endless", name: "Carry on with similar songs", kind: .toggle(s.endless) { s.endless = $0 })], about: "These settings, other than the hotspot one, are the same on all your devices."),
+        Options(id: "share", name: "What you see and share", rows: [
+            Option(id: "asian", name: "Exclude Asian songs", about: asian.progress.map { "Checking lyrics, \($0)%. Keep \(kit.name) open until it's done." } ?? "Hides songs sung in Japanese, Korean, Chinese and other Asian languages.", kind: .toggle(asian.on) { asian.set($0) }),
+            Option(id: "quiet", name: "Private session", about: "What you play isn't added to your history or shown on your other devices.", kind: .toggle(s.quiet) { Playback.shared.quiet($0) })]),
+        Options(id: "devices", name: "Other devices", rows: [
+            Option(id: "together", name: "Share stream", about: "Shows and controls what Kiku plays on your other devices.", kind: .toggle(s.together) { Connect.shared.together($0) }),
+            Option(id: "shared", name: "Let other devices play here", kind: .toggle(s.shared) { s.shared = $0; Connect.shared.redial() })]),
+        Options(id: "downloads", name: "Downloads", rows: [
+            Option(id: "likedOffline", name: "Download songs you like", kind: .toggle(s.likedOffline) { s.likedOffline = $0; if $0 { MusicUi.shared.run { try await Downloads.shared.syncLiked() } } }),
+            Option(id: "wifiOnly", name: "Not on a phone's hotspot", kind: .toggle(s.wifiOnly) { s.wifiOnly = $0 })])]
+}
+
+extension Downloads { func has(_ i: Item) -> Bool { switch i.type { case "Audio": songs[i.id] != nil; case "MusicAlbum": songs.values.contains { $0.albumId == i.id }; case "MusicArtist": songs.values.contains { $0.artistId == i.id }; case "Saved": !songs.isEmpty; default: lists[i.id] != nil } } }
+extension Item {
+    /// The saved cover first, so downloads look right without a connection.
+    @MainActor func art(_ px: Int) -> URL? { Downloads.shared.cover(imageId) ?? Api.image(imageId, Api.size(px), tag) }
+    var round: Bool { type == "MusicArtist" }
+    var symbol: String { switch type { case "MusicArtist": "music.mic"; case "Liked": "heart.fill"; case "Saved": "arrow.down.circle.fill"; case "Playlist": "music.note.list"; case "Mix": "sparkles"; default: "music.note" } }
+    var saves: Bool { ["MusicAlbum", "Playlist", "MusicArtist", "Audio"].contains(type) }
+}
