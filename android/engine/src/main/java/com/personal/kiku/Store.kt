@@ -120,7 +120,7 @@ object Store {
         p.edit().apply { marks.keys.forEach { remove("at.$it") } }.apply() // What was changed for another account isn't sent to this one's devices.
         p.edit().putString("token", t).putString("userId", id).putString("userName", name).apply()
     }
-    fun signOut() { token = null; quiet = false; likedOffline = false; p.edit().remove("quiet").remove("likedOffline").apply(); recents = emptyList(); p.edit().remove("token").remove("queue").remove("recents").apply() }
+    fun signOut() { Likes.reset(); token = null; quiet = false; likedOffline = false; p.edit().remove("quiet").remove("likedOffline").apply(); recents = emptyList(); p.edit().remove("token").remove("queue").remove("recents").apply() }
     fun useGapless(on: Boolean) { gapless = on; p.edit().putBoolean("gapless", on).apply(); changed("gapless") }
     fun useWifiOnly(on: Boolean) { wifiOnly = on; p.edit().putBoolean("wifiOnly", on).apply() }
     fun useCrossfade(s: Int) { crossfade = s; p.edit().putInt("crossfade", s).apply(); changed("crossfade") }

@@ -20,7 +20,7 @@ public struct DeviceMenu: View { public init() {}
     Menu("Play on", systemImage: "hifispeaker.and.homepod") { Toggle("This \(DEVICE)", isOn: Binding { c.remote == nil } set: { _ in c.move(to: nil) }); ForEach(c.others) { d in Toggle(d.name, isOn: Binding { c.remote?.id == d.id } set: { _ in c.move(to: d) }) }; if c.others.isEmpty { Text("Open Kiku on another device to see it here") } } } }
 struct Outputs: View { var body: some View { HStack(spacing: 0) { kit.airplay.frame(width: TOUCH ? 44 : 30, height: TOUCH ? 44 : 30).help("AirPlay"); DeviceMenu().labelStyle(.iconOnly).menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Connect.shared.remote == nil ? T.ink : T.acc).frame(width: TOUCH ? 44 : 32, height: TOUCH ? 44 : 30).help("Play on another device").onHover { Connect.shared.choosing = $0 } } } }
 public struct SleepMenu: View { let deck = Deck.shared; public init() {}
-    public var body: some View { Menu("Sleep timer", systemImage: "moon") { if let t = deck.sleepAt { Text("Stops at \(t.formatted(date: .omitted, time: .shortened))") } else if deck.sleepAfterSong { Text("Stops after this song") }; ForEach([15, 30, 45, 60], id: \.self) { m in Button("In \(m) minutes") { deck.sleep(m) } }; Button("After this song") { deck.sleep(0) }; if deck.sleepAt != nil || deck.sleepAfterSong { Button("Turn off") { deck.sleep(nil) } } } } }
+    public var body: some View { Menu("Sleep timer", systemImage: "moon") { if let t = deck.sleepAt { Text("Stops at \(t.formatted(date: .omitted, time: .shortened))") } else if deck.sleepAfterSong { Text("Stops after this song") }; ForEach(SLEEPS, id: \.1) { t, m in Button(m == 0 ? "After this song" : "In \(t)") { deck.sleep(m) } }; if deck.sleepAt != nil || deck.sleepAfterSong { Button("Turn off") { deck.sleep(nil) } } } } }
 
 /// The player: the cover and controls on one side, words, queue or credits on the other.
 struct NowPage: View { let deck = Deck.shared, ui = MusicUi.shared; @State private var side = "words"
@@ -44,7 +44,7 @@ struct NowPage: View { let deck = Deck.shared, ui = MusicUi.shared; @State priva
         Spacer(minLength: 0) } }
 }
 /// The line being sung at `ms`, or -1 before the first.
-func sung(_ l: [LyricLine], _ ms: Double) -> Int { l.lastIndex { $0.ms.map { $0 <= ms + 150 } ?? false } ?? -1 }
+public func sung(_ l: [LyricLine], _ ms: Double) -> Int { l.lastIndex { $0.ms.map { $0 <= ms + 150 } ?? false } ?? -1 }
 struct Words: View { let song: Item; var size = 27.0; let deck = Deck.shared; @State private var lines: [LyricLine]?; @State private var at = -1; @State private var over = false
     var body: some View { let synced = lines?.contains { $0.ms != nil } ?? false
         ScrollViewReader { p in ScrollView { VStack(alignment: .leading, spacing: 4) {
