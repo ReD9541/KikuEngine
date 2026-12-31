@@ -13,4 +13,8 @@ object Host {
     var client = "Kiku"
     /** Whether the whole library is fetched once a day, for searching and opening pages without a connection. */
     var library = true
+    /** Whether songs can be kept on this device. */
+    var saves = true
+    /** Whether this device joins the music of your other devices until someone sets it otherwise. */
+    var joins = true
 }
