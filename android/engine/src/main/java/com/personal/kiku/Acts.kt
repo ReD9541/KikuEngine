@@ -26,10 +26,12 @@ object Likes {
         val l = Api.tracksOf(p, true).distinctBy { it.id }.filter { it.type == "Audio" && !on(it) }; if (l.isEmpty()) return say("All of these are in Liked Songs already.")
         say("Adding ${tally(l.size)} to Liked Songs…")
         try { for (some in l.chunked(8)) { coroutineScope { some.forEach { launch { Api.like(it.id, true) } } }; some.forEach { now[it.id] = true; Playback.liked(it.id, true) } } } finally { version++ }
-        say("Added ${tally(l.size)} to Liked Songs")
+        say("Added ${tally(l.size)} to Liked Songs"); runCatching { Downloads.syncLiked() }
     }
     /** The queue was kept with the hearts it had back then, and another device doesn't say, so the server is asked. */
     suspend fun check(l: List<Item>) { val ask = l.filter { it.id !in now }.map { it.id }.distinct(); Api.byIds(ask).forEach { if (it.id !in now) now[it.id] = it.liked } }
+    /** The same for the queue and what was opened lately, once at the start. */
+    suspend fun checkKept() { val kept = Deck.queue.drop((Deck.index - 5).coerceAtLeast(0)).take(100) + Store.recents.filter { it.type in listOf("Audio", "MusicAlbum", "MusicArtist", "Playlist") }; val l = Api.byIds(kept.map { it.id }.distinct()); l.forEach { if (it.type == "Audio" && it.id !in now) now[it.id] = it.liked }; Store.repaint(l) }
 }
 
 /** What menus need from the app around them. */
@@ -46,6 +48,9 @@ interface Shell {
 fun Shell.tryTo(done: String? = null, block: suspend () -> Unit) { scope.launch {
     try { block(); done?.let(::say) } catch (e: CancellationException) { throw e } catch (e: ApiError) { say(e.message!!) } catch (e: java.io.IOException) { say("Can't reach your server.") } catch (e: Exception) { say(e.message ?: "Something went wrong") } } }
 
+/** The message comes as soon as the server has it; the copy for offline can take a while, and is tried again at the next start. */
+fun Shell.like(i: Item) = tryTo { say(Likes.flip(i)); if (i.type == "Audio" && Likes.on(i)) runCatching { Downloads.syncLiked() } }
+
 /** One line of a menu. [id] lets an app choose a picture for it. */
 class Act(val id: String, val name: String, val on: Boolean = false, val danger: Boolean = false, val run: () -> Unit)
 
@@ -56,7 +61,7 @@ fun Item.itsArtist() = artistId?.takeIf { type != "MusicArtist" }?.let { Item(it
 /** Everything that can be done with a song, album, artist, playlist, mix or genre. [list] is the playlist a song was opened from, [uid] its place in the queue. A line added here shows up in every app that uses it. */
 fun Shell.acts(i: Item, list: Item? = null, uid: Long? = null): List<Act> = buildList {
     val song = i.type == "Audio"; val real = i.type !in listOf("Liked", "Saved", "Mix"); val liked = Likes.on(i); val genre = i.type == "MusicGenre" || i.type == "Genre"
-    if (real && !genre && i.type != "Playlist") add(Act("like", if (liked) (if (song) "Remove from Liked Songs" else if (i.type == "MusicArtist") "Stop following" else "Remove from saved") else if (song) "Add to Liked Songs" else if (i.type == "MusicArtist") "Follow" else "Save", liked) { tryTo { say(Likes.flip(i)) } })
+    if (real && !genre && i.type != "Playlist") add(Act("like", if (liked) (if (song) "Remove from Liked Songs" else if (i.type == "MusicArtist") "Stop following" else "Remove from saved") else if (song) "Add to Liked Songs" else if (i.type == "MusicArtist") "Follow" else "Save", liked) { like(i) })
     if (i.type == "Playlist") add(Act("like", "Add all to Liked Songs") { tryTo { Likes.all(i, ::say) } })
     add(Act("playlist", "Add to playlist") { tryTo { choosePlaylist(Api.tracksOf(i).filter { it.type == "Audio" }) } })
     // Jellyfin takes out every copy of a song when one is removed, so repeats are left alone.
@@ -83,10 +88,12 @@ val SLEEPS = listOf<Pair<String, Int?>>("5 minutes" to 5, "15 minutes" to 15, "3
 
 /** One music setting. A switch has two choices, on first. An app draws them its own way, and one added here shows up in every app that does. */
 class Option(val id: String, val name: String, val about: String, val at: Int, val choices: List<Pair<String, () -> Unit>>)
+/** The streaming qualities devices tell each other about. 0 is the original. */
+val RATES = listOf(0, 320, 256, 160, 96)
 private fun switch(id: String, name: String, about: String, on: Boolean, set: (Boolean) -> Unit) = Option(id, name, about, if (on) 0 else 1, listOf("On" to { set(true) }, "Off" to { set(false) }))
-private fun <T> pick(id: String, name: String, about: String, now: T, of: List<T>, label: (T) -> String, set: (T) -> Unit) = Option(id, name, about, of.indexOf(now), of.map { label(it) to { set(it) } })
+private fun <T> pick(id: String, name: String, about: String, now: T, of: List<T>, label: (T) -> String, set: (T) -> Unit) = (if (now in of) of else of + now).let { all -> Option(id, name, about, all.indexOf(now), all.map { label(it) to { set(it) } }) } // One set in an older version, or on another device, is offered too.
 fun options(): List<Option> = buildList {
-    add(pick("quality", "Streaming quality", "Starts with the next song", Store.homeKbps, listOf(0, 320, 256, 160, 96), { if (it == 0) "Original" else "$it kbps" }) { Store.useHome(it); Playback.refresh() })
+    add(pick("quality", "Streaming quality", "Starts with the next song", Store.homeKbps, RATES, { if (it == 0) "Original" else "$it kbps" }) { Store.useHome(it); Playback.refresh() })
     add(pick("crossfade", "Crossfade", "Songs overlap as one ends and the next begins", Store.crossfade, listOf(0, 2, 4, 6, 8, 12), { if (it == 0) "Off" else "$it s" }, Store::useCrossfade))
     add(switch("gapless", "Gapless playback", "Songs from the same album run straight on, without crossfade", Store.gapless, Store::useGapless))
     add(switch("level", "Normalise volume", "Loud songs play a little quieter, so all songs sound alike", Store.level) { Store.useLevel(it); Playback.applyLevel() })

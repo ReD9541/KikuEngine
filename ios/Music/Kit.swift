@@ -14,15 +14,19 @@ public protocol Style {
     var h2: Font { get }; var text: Font { get }; var label: Font { get }; var data: Font { get }
 }
 
-/// What an app lends its music section, so it looks like the rest of that app and goes where that app goes.
-/// What there is to see and do is decided here in the engine; how a button or a row looks is up to the app.
-@MainActor public protocol Kit: AnyObject {
-    var style: any Style { get }
+/// What the menus, likes and settings need from the app around them.
+@MainActor public protocol Shell: AnyObject {
     /// What the texts call the app.
     var name: String { get }
     func say(_ text: String)
-    /// Shows the page of an album, artist, playlist, mix or genre: a `MusicPage`.
+    /// Shows the page of an album, artist, playlist, mix or genre, such as a `MusicPage`.
     func go(_ i: Item)
+}
+
+/// What an app lends its music section, so it looks like the rest of that app and goes where that app goes.
+/// What there is to see and do is decided here in the engine; how a button or a row looks is up to the app.
+@MainActor public protocol Kit: Shell {
+    var style: any Style { get }
     /// A playlist was deleted, so its page has to go too.
     func gone(_ i: Item)
     /// Opens the small player. Nil where there is none.
@@ -60,6 +64,8 @@ let HOLD = "Hold"
 @MainActor var kit: any Kit { MusicUi.kit }
 @MainActor var T: any Style { kit.style }
 @MainActor var EDGE: Double { T.side }
+/// What the texts call the device you're holding.
+public let ME = DEVICE == "iPhone" ? "phone" : DEVICE
 let WALL = [GridItem(.adaptive(minimum: 136, maximum: 200), spacing: 18, alignment: .top)]
 
 // The app's own pieces, under the names the pages use.

@@ -1,6 +1,6 @@
 # KikuEngine
 
-The music player behind [Kiku](../../../Kiku), with ready-made music screens for TV, iPad and Mac apps: for apps that play from your own Jellyfin server, on Android, iPhone, iPad and Mac.
+The music player behind [Kiku](../../../Kiku), with ready-made music screens for phone, TV, iPad and Mac apps: for apps that play from your own Jellyfin server, on Android, iPhone, iPad and Mac.
 
 ## What it holds
 
@@ -12,6 +12,7 @@ The music player behind [Kiku](../../../Kiku), with ready-made music screens for
 | Playing across devices | `Connect`, `Shared` | `Connect`, `Shared` |
 | Menus, hearts and settings, the same in every app | `Acts` (`acts`, `Likes`, `options`) | `MusicUi` (`acts`, `options`), in `KikuMusic` |
 | Music screens | for a TV and its remote, the `tv` module: `TvMusic`, `Kit` | for iPad and Mac, `KikuMusic`: `MusicTab`, `MusicPage`, `Kit` |
+| A whole phone app, in Kiku's looks | the `phone` module: `PhoneMusic` | `KikuPhone`: `PhoneMusic` |
 | What the app gives it | `Host` | `Engine` |
 
 `Deck` is what screens should use: it controls this device's music, or another device's when that is where it plays.
@@ -41,6 +42,11 @@ Ask for `com.personal.kiku:tv` instead. The engine then draws the music tab, pag
 
 JellyTV's `MusicKit.kt` is a complete example.
 
+### A whole phone app
+
+Ask for `com.personal.kiku:phone` instead. `PhoneMusic()` is everything Kiku shows, from signing in to settings, in its three looks; put it in `setContent`. The app keeps what is its own: its addresses, icon, widget and updates.
+`updates` draws lines under the version in Settings, `started` is called once someone is signed in, and setting `openPlayer` to true opens the player. Kiku's `MainActivity.kt` is a complete example.
+
 ## Use it on iPhone, iPad and Mac
 
 iOS 17 or macOS 14 and newer. Add this folder as a local Swift package and `import KikuEngine`. When the app starts, set `Engine.servers`, `Engine.changed`,
@@ -57,6 +63,15 @@ Take the product `KikuMusic` instead; it brings the engine along. It draws the m
 5. Call `MusicUi.shared.enter()` when someone comes in and `leave()` when they go.
 
 RedTV's `ios/RedTV/Kiku/Host.swift` is a complete example, for both iPad and Mac.
+
+### A whole phone app
+
+Take the product `KikuPhone` instead. Call `PhoneMusic.start()` at launch, after setting `Engine.servers` and `Engine.shows`, and show `PhoneMusic()`: everything Kiku shows, from signing in to settings, on iPhone and iPad. Kiku's `KikuApp.swift` is a complete example.
+
+## Adding to the music screens
+
+Menu lines, likes, the sleep timer and settings are made in one place on each system, `Acts.kt` on Android and `Ui.swift` on Apple, and every app draws them. A new menu line or setting then shows up in all of them by itself.
+The phone screens put the ones they know in their own order and with their own icon (`ICONS` and `PLACED` on Android, `LINES` and `PLACED` on Apple), and new ones at the end. What menus need from an app around them is a `Shell`; `Kit` is one with a look added.
 
 ## An app with several people
 
