@@ -71,7 +71,7 @@ Take the product `KikuPhone` instead. Call `PhoneMusic.start()` at launch, after
 ## Adding to the music screens
 
 Menu lines, likes, the sleep timer and settings are made in one place on each system, `Acts.kt` on Android and `Ui.swift` on Apple, and every app draws them. A new menu line or setting then shows up in all of them by itself.
-The phone screens put the ones they know in their own order and with their own icon (`ICONS` and `PLACED` on Android, `LINES` and `PLACED` on Apple), and new ones at the end. What menus need from an app around them is a `Shell`; `Kit` is one with a look added.
+The phone screens put the ones they know in their own order and with their own icon (`ICONS` and `PLACED` on Android, `LINES` and `PLACED` on Apple), and new ones at the end. What menus need from an app around them is a `Shell`; `Kit` is one with a look added. An app that keeps its own music pages can use just these: RedHUD's `Music.kt` is a `Shell`, and its `Menus.kt` draws the menus.
 
 ## An app with several people
 
@@ -111,10 +111,33 @@ The version is the one line in `ios/Sources/Version.swift`; Android reads it fro
 
 Add app names (`./rebuild.sh kiku-iphone`) for only those, for example after an update that stopped halfway. A new app is one line in `APPS` at the top of the script.
 
-**To change the engine:** change it, raise the version, run `./rebuild.sh`, commit, merge into `main`, and `git tag v<version>`. An update refuses an engine that isn't exactly the tagged version. Each Android app also needs its own version raised, with a section in its `CHANGELOG.md`, or its updater wouldn't offer the build.
+**To change the engine:** change it, raise the version, run `./rebuild.sh`, commit, merge into `main`, and `git tag -a v<version> -m "- What changed"`, in words for the people who use the apps. An update refuses an engine that isn't exactly the tagged version. Each Android app also needs its own version raised, with a section in its `CHANGELOG.md`, or its updater wouldn't offer the build. The job below does that by itself.
 
 - **Last number:** a fix. **Middle number:** something new that apps may use.
 - **First number:** a breaking change, so apps have to change their code. That is anything an app uses that is removed, renamed or starts to need something more (`Host`, `Engine`, `Deck`, `Store`, a new required call at start, a newer Android or iOS), and any change to the names under "Keep these as they are".
+
+### One push for every app
+
+Turned on, a push of a new engine version updates every app in `APPS`, without a question: that push is the go-ahead. It is **off** until you turn it on, on the Mac that has the signing keys:
+
+```bash
+git config core.hooksPath hooks            # on
+git config --unset core.hooksPath          # off
+```
+
+```bash
+./rebuild.sh --auto --dry-run              # what the next push would do
+git push origin main v1.5.0                # the branch and its tag together
+```
+
+It tests the engine, raises the version of each Android app with the tag's words in its changelog, builds everything, and only then publishes and installs. Then a notification says what was updated.
+
+- **Nothing goes out** if a test or build fails, or if the tag has no words.
+- **An app is left out** if it has uncommitted changes, or commits that weren't pushed yet, which would go out along with it. So is ReD TV while it is open on the Mac. A device that is asleep doesn't hold up the others.
+- **What was left** comes with the next push, or with `./rebuild.sh --update <app>`.
+- A push without a new version, such as of this text, only brings what was left.
+
+The log is `~/Library/Logs/KikuEngine.log`, and `./hooks/test.sh` tries it all with made-up apps. JellyTV for Mac isn't in it: its download is made by hand.
 
 **Why the folder next to the apps, and not a package:** it works offline, with one copy of the code and nothing to publish first, and the tag check gives what a package version would. An app can take a fixed version from GitHub instead: on Android replace `includeBuild` with a repository that has the engine and add the version to `com.personal.kiku:engine`; in Xcode replace the local package with the GitHub address and a version. The `v1.2.3` tags are what Swift packages expect.
 

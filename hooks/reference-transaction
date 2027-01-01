@@ -1,0 +1,10 @@
+#!/bin/zsh
+# After this Mac has pushed the engine's main branch, updates every app that plays music: see "One push for every app" in README.md.
+# Off until you turn it on:  git config core.hooksPath hooks
+# Off again:                 git config --unset core.hooksPath
+# Git has no hook for "after a push", but it runs this one when its note of what GitHub has changes.
+[[ $1 == committed ]] || exit 0
+pushed=; while read old new ref; do [[ $ref == refs/remotes/origin/main ]] && pushed=1; done
+[[ -n $pushed ]] || exit 0
+cd ${0:A:h:h} && unset $(git rev-parse --local-env-vars)
+nohup ./rebuild.sh --auto >> ~/Library/Logs/KikuEngine.log 2>&1 < /dev/null &!
