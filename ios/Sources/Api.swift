@@ -371,9 +371,9 @@ public enum Api {
     public static func owner() async throws -> Bool { (try await call("GET", "/Users/Me")["Policy"] as? [String: Any])?["IsAdministrator"] as? Bool ?? false }
     public static func rescan() async throws { try await call("POST", "/Library/Refresh") }
     public static func original(_ id: String) -> URL { url("/Audio/\(id)/stream", ["static": true]) }
-    /// Its own play session, or the server stops the song playing when the next one is fetched.
+    /// A play session of its own for every stream, or the server stops the song playing when the next one is fetched.
     public static func lossless(_ id: String) -> URL { url("/Audio/\(id)/main.m3u8", ["mediaSourceId": id, "deviceId": Store.shared.deviceId, "playSessionId": UUID().uuidString, "audioCodec": "flac", "segmentContainer": "mp4", "allowAudioStreamCopy": true]) }
-    public static func converted(_ id: String, _ kbps: Int) -> URL { url("/Audio/\(id)/main.m3u8", ["mediaSourceId": id, "deviceId": Store.shared.deviceId, "audioCodec": "aac", "audioBitRate": kbps * 1000, "maxAudioChannels": 2, "segmentContainer": "ts"]) }
+    public static func converted(_ id: String, _ kbps: Int) -> URL { url("/Audio/\(id)/main.m3u8", ["mediaSourceId": id, "deviceId": Store.shared.deviceId, "playSessionId": UUID().uuidString, "audioCodec": "aac", "audioBitRate": kbps * 1000, "maxAudioChannels": 2, "segmentContainer": "ts"]) }
 }
 
 public func tally(_ n: Int) -> String { n == 1 ? "1 song" : "\(n) songs" }

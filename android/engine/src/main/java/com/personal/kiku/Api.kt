@@ -310,6 +310,6 @@ object Api {
     suspend fun owner() = JSONObject(call("GET", "/Users/Me")).optJSONObject("Policy")?.optBoolean("IsAdministrator") == true
     suspend fun rescan() { call("POST", "/Library/Refresh") }
     fun original(id: String) = "${Store.base}/Audio/$id/stream?static=true"
-    fun converted(id: String, kbps: Int) = "${Store.base}/Audio/$id/main.m3u8?" + q("mediaSourceId" to id, "deviceId" to Store.deviceId,
+    fun converted(id: String, kbps: Int) = "${Store.base}/Audio/$id/main.m3u8?" + q("mediaSourceId" to id, "deviceId" to Store.deviceId, "playSessionId" to java.util.UUID.randomUUID().toString(),
         "audioCodec" to "aac", "audioBitRate" to kbps * 1000, "maxAudioChannels" to 2, "segmentContainer" to "ts")
 }
