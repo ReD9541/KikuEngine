@@ -180,15 +180,18 @@ object Playback {
     }
     private fun sync() {
         position = player.currentPosition
+        if (current?.id == reported) heard = position
         duration = player.duration.takeIf { it > 0 } ?: current?.durationMs ?: 0
         buffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
         repeat = player.repeatMode
     }
+    /** How far the reported song got: a stop at 0 makes the server, and scrobblers, count it as skipped. */
+    private var heard = 0L
     private fun started(announce: Boolean = false) {
         val now = current
-        reported?.let { old -> if (old != now?.id) { reported = null; send("/Stopped", old, 0, JSONObject()) } }
+        reported?.let { old -> if (old != now?.id) { reported = null; send("/Stopped", old, heard, JSONObject()) } }
         applyLevel()
-        if (now != null && (player.playWhenReady || announce)) { reported = now.id; report(if (begun == now.uid) "/Progress" else ""); if (!Store.quiet) begun = now.uid }
+        if (now != null && (player.playWhenReady || announce)) { if (reported != now.id) heard = 0; reported = now.id; report(if (begun == now.uid) "/Progress" else ""); if (!Store.quiet) begun = now.uid }
         if (now != null && now.uid in similar) source = SIMILAR
         grow()
     }
