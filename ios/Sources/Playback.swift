@@ -453,7 +453,7 @@ public let SIMILAR = "Similar songs"
     private func info() {
         defer { Engine.shows(current, playing || buffering, art.flatMap { $0.0 == current?.imageId ? $0.1 : nil }) }
         guard let c = current else { Engine.publish(nil, false); return }
-        var d: [String: Any] = [MPMediaItemPropertyTitle: c.name, MPMediaItemPropertyArtist: c.artist, MPMediaItemPropertyAlbumTitle: c.album, MPMediaItemPropertyPlaybackDuration: duration / 1000, MPNowPlayingInfoPropertyElapsedPlaybackTime: position / 1000, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+        var d: [String: Any] = [MPMediaItemPropertyTitle: c.name, MPMediaItemPropertyArtist: Asian.credit(c), MPMediaItemPropertyAlbumTitle: c.album, MPMediaItemPropertyPlaybackDuration: duration / 1000, MPNowPlayingInfoPropertyElapsedPlaybackTime: position / 1000, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
         if let a = art, a.0 == c.imageId { d[MPMediaItemPropertyArtwork] = a.1 } else if let id = c.imageId {
             Task { @MainActor in guard let i = await Covers.load(c, 1000), current?.imageId == id, art?.0 != id else { return }; art = (id, MPMediaItemArtwork(boundsSize: i.size) { @Sendable _ in i }); info() } }
         Engine.publish(d, playing || buffering)
