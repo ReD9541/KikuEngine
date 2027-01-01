@@ -17,6 +17,7 @@ func newer(_ s: String, ties: Bool = false) -> [String: Shared.Mark] { Shared.ne
 check("volume stays within range", Shared.volume(-5) == 0 && Shared.volume(1e300) == 100 && Shared.volume(46.6) == 47)
 check("volume ignores junk", Shared.volume(nil) == nil && Shared.volume("50") == nil && Shared.volume(json(#"{"v":true}"#)["v"]) == nil)
 check("the last change wins", newer(#"{"home":[160,200],"level":[false,50]}"#) == ["home": .init(value: 160, at: 200)] && newer(#"{"home":[160,100]}"#).isEmpty)
+check("qualities of older versions count too", [192, 128].allSatisfy { newer("{\"home\":[\($0),200]}") == ["home": .init(value: $0 as NSNumber, at: 200)] })
 check("the device you control wins a tie", newer(#"{"crossfade":[2,0]}"#).isEmpty && newer(#"{"crossfade":[2,0],"level":[true,100]}"#, ties: true) == ["crossfade": .init(value: 2, at: 0)])
 check("settings ignore junk", newer(#"{"home":[123,200],"level":[1,200],"crossfade":["6",200],"away":[96,200]}"#).isEmpty && newer(#"{"home":[160],"level":[],"crossfade":[4,9e18]}"#).isEmpty && newer(#"{"home":[160,-1],"level":[false,"200"]}"#).isEmpty)
 check("crossfade stays within range", newer(#"{"crossfade":[99,200]}"#) == ["crossfade": .init(value: 12, at: 200)])

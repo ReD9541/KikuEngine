@@ -253,8 +253,9 @@ object Api {
     }
 
     suspend fun like(id: String, on: Boolean) { call(if (on) "POST" else "DELETE", "/UserFavoriteItems/$id?" + q("userId" to Store.userId)) }
+    /** A song that is in the list twice goes in once: Jellyfin can't take out or move one copy. */
     suspend fun createPlaylist(name: String, ids: List<String>) = JSONObject(call("POST", "/Playlists", JSONObject().put("Name", name)
-        .put("Ids", JSONArray(ids)).put("UserId", Store.userId).put("MediaType", "Audio").put("IsPublic", false))).getString("Id")
+        .put("Ids", JSONArray(ids.distinct())).put("UserId", Store.userId).put("MediaType", "Audio").put("IsPublic", false))).getString("Id")
     suspend fun addToPlaylist(id: String, ids: List<String>) = ids.chunked(80).forEach { call("POST", "/Playlists/$id/Items?" + q("ids" to it.joinToString(","), "userId" to Store.userId)) }
     suspend fun renamePlaylist(id: String, name: String) { call("POST", "/Playlists/$id", JSONObject().put("Name", name)) }
     suspend fun removeFromPlaylist(id: String, entry: String) { call("DELETE", "/Playlists/$id/Items?" + q("entryIds" to entry)) }

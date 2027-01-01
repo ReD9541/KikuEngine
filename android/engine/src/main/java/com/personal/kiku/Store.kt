@@ -45,20 +45,14 @@ object Store {
     var crossfade by mutableIntStateOf(0); private set
     var homeKbps by mutableIntStateOf(0); private set
     var awayKbps by mutableIntStateOf(0); private set
-    var lookId by mutableStateOf("contract"); private set
-    /** "auto", "day" or "night", for the themes that have both. */
-    var tone by mutableStateOf("auto"); private set
-    /** Simple on/off settings: keep going with similar songs, use less mobile data, download what you like, show lyrics on the player, stay awake for them, let other devices play here, and leave no trace of what you play. */
+    /** Simple on/off settings: keep going with similar songs, use less mobile data, download what you like, let other devices play here, and leave no trace of what you play. */
     var endless by mutableStateOf(true); private set
     var saver by mutableStateOf(false); private set
     var likedOffline by mutableStateOf(false); private set
-    var lyrics by mutableStateOf(true); private set
-    var awake by mutableStateOf(true); private set
     var shared by mutableStateOf(true); private set
     /** Whether this device joins the music of your other devices, or always plays its own. */
     var together by mutableStateOf(true); private set
     var quiet by mutableStateOf(false); private set
-    var startTab by mutableStateOf("Home"); private set
     /** Goes up when Kiku moves to another of the server's addresses. */
     var moves by mutableIntStateOf(0); private set
     /** What you opened or played last, newest first. */
@@ -98,10 +92,8 @@ object Store {
     private fun load() {
         level = p.getBoolean("level", true); gapless = p.getBoolean("gapless", true); wifiOnly = p.getBoolean("wifiOnly", true)
         crossfade = p.getInt("crossfade", 6); homeKbps = p.getInt("home", 0); awayKbps = p.getInt("away", 0)
-        tone = p.getString("tone", "auto")!!; lookId = p.getString("look", "kiku")!!; if ("tone" !in p) { if (lookId == "kiku") { useLook("neutral"); useTone("night") } else if (lookId == "haruki") useTone("day") } // The old black look became Neutral at night, and Haruki used to have only its day colours.
-        startTab = p.getString("startTab", "Home")!!
-        endless = p.getBoolean("endless", true); saver = p.getBoolean("saver", false); likedOffline = p.getBoolean("likedOffline", false); lyrics = p.getBoolean("lyrics", true)
-        awake = p.getBoolean("awake", true); shared = p.getBoolean("shared", true); together = p.getBoolean("together", Host.joins); quiet = p.getBoolean("quiet", false)
+        endless = p.getBoolean("endless", true); saver = p.getBoolean("saver", false); likedOffline = p.getBoolean("likedOffline", false)
+        shared = p.getBoolean("shared", true); together = p.getBoolean("together", Host.joins); quiet = p.getBoolean("quiet", false)
         recents = runCatching { JSONArray(p.getString("recents", "[]")).objs().map(Item::saved) }.getOrDefault(emptyList())
     }
     /** Saves the addresses, or says which one can't be right and leaves everything as it was. The one in use changes once a new one answers. */
@@ -126,18 +118,13 @@ object Store {
     fun useCrossfade(s: Int) { crossfade = s; p.edit().putInt("crossfade", s).apply(); changed("crossfade") }
     fun useHome(k: Int) { homeKbps = k; p.edit().putInt("home", k).apply(); changed("home") }
     fun useAway(k: Int) { awayKbps = k; p.edit().putInt("away", k).apply() }
-    fun useTone(id: String) { tone = id; p.edit().putString("tone", id).apply() }
-    fun useLook(id: String) { lookId = id; p.edit().putString("look", id).apply() }
     private fun flag(k: String, on: Boolean) = p.edit().putBoolean(k, on).apply()
     fun useEndless(on: Boolean) { endless = on; flag("endless", on); changed("endless") }
     fun useSaver(on: Boolean) { saver = on; flag("saver", on) }
     fun useLikedOffline(on: Boolean) { likedOffline = on; flag("likedOffline", on) }
-    fun useLyrics(on: Boolean) { lyrics = on; flag("lyrics", on) }
-    fun useAwake(on: Boolean) { awake = on; flag("awake", on) }
     fun useShared(on: Boolean) { shared = on; flag("shared", on) }
     fun useTogether(on: Boolean) { together = on; flag("together", on) }
     fun useQuiet(on: Boolean) { quiet = on; flag("quiet", on) }
-    fun useStartTab(t: String) { startTab = t; put("startTab", t) }
     fun useName(n: String) { deviceName = n; put("name", n) }
     /** What to stream at, in kbps; 0 means the original file. */
     val rate get() = if (!Net.metered) homeKbps else if (saver) (if (awayKbps == 0) 96 else minOf(awayKbps, 96)) else awayKbps
@@ -161,6 +148,8 @@ object Store {
         val v = m.value; when (k) { "home" -> homeKbps = v as Int; "crossfade" -> crossfade = v as Int; "gapless" -> gapless = v as Boolean; "level" -> level = v as Boolean; "endless" -> endless = v as Boolean }
         p.edit().putLong("at.$k", m.at).apply { if (v is Int) putInt(k, v) else putBoolean(k, v as Boolean) }.apply()
     }
+    /** Where the settings are saved, for what an app keeps beside them. */
+    val saved get() = p
     fun get(k: String): String? = p.getString(k, null)
     fun put(k: String, v: String) = p.edit().putString(k, v).apply()
 }

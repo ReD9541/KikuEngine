@@ -75,25 +75,14 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
     /// In kbps; 0 means the original file.
     public var homeKbps: Int { didSet { keep(Engine.folder == nil ? "home" : "kbps", homeKbps); if homeKbps != oldValue { changed("home") }; if !loading { Playback.shared.refresh() } } }
     public var awayKbps: Int { didSet { keep("away", awayKbps); if !loading { Playback.shared.refresh() } } }
-    public var lookId: String { didSet { keep("look", lookId) } }
-    /// "auto", "day" or "night", for the themes that have both. Auto follows the iPhone's dark mode, kept in `phoneDark`.
-    public var tone: String { didSet { keep("tone", tone) } }
-    #if os(iOS)
-    public var phoneDark = UITraitCollection.current.userInterfaceStyle == .dark
-    #else
-    public var phoneDark = false
-    #endif
-    /// Simple on/off settings: keep going with similar songs, use less mobile data, download what you like, show lyrics on the player, stay awake for them, let other devices play here, and leave no trace of what you play.
+    /// Simple on/off settings: keep going with similar songs, use less mobile data, download what you like, let other devices play here, and leave no trace of what you play.
     public var endless: Bool { didSet { keep("endless", endless); if endless != oldValue { changed("endless") }; if endless, !loading { Playback.shared.grow() } } }
     public var saver: Bool { didSet { keep("saver", saver); if !loading { Playback.shared.refresh() } } }
     public var likedOffline: Bool { didSet { keep("likedOffline", likedOffline) } }
-    public var lyrics: Bool { didSet { keep("lyrics", lyrics) } }
-    public var awake: Bool { didSet { keep("awake", awake) } }
     public var shared: Bool { didSet { keep("shared", shared) } }
     /// Whether this device joins the music of your other devices, or always plays its own.
     public var together: Bool { didSet { keep("together", together) } }
     public var quiet: Bool { didSet { keep("quiet", quiet) } }
-    public var startTab: String { didSet { keep("startTab", startTab) } }
     /// What this phone is called in the list of devices.
     public var deviceName: String { didSet { keep("name", deviceName) } }
     /// Goes up when Kiku moves to another of the server's addresses.
@@ -129,9 +118,8 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
         servers = (d.stringArray(forKey: "servers") ?? Engine.servers).filter(Self.usable); base = ""
         userId = d.string(forKey: "userId") ?? ""; userName = d.string(forKey: "userName") ?? ""
         level = d.object(forKey: "level") as? Bool ?? true; gapless = d.object(forKey: "gapless") as? Bool ?? true; wifiOnly = d.object(forKey: "wifiOnly") as? Bool ?? true
-        crossfade = d.object(forKey: "crossfade") as? Int ?? 6; homeKbps = d.integer(forKey: "home"); awayKbps = d.integer(forKey: "away"); let old = d.string(forKey: "look") ?? "kiku"; lookId = old == "kiku" ? "neutral" : old; tone = d.string(forKey: "tone") ?? (old == "kiku" ? "night" : old == "haruki" ? "day" : "auto"); // The old black look became Neutral at night, and Haruki used to have only its day colours.
-        startTab = d.string(forKey: "startTab") ?? "Home"; deviceName = d.string(forKey: "name") ?? DEVICE
-        endless = d.object(forKey: "endless") as? Bool ?? true; saver = d.bool(forKey: "saver"); likedOffline = d.bool(forKey: "likedOffline"); lyrics = d.object(forKey: "lyrics") as? Bool ?? true; awake = d.object(forKey: "awake") as? Bool ?? true; shared = d.object(forKey: "shared") as? Bool ?? true; together = d.object(forKey: "together") as? Bool ?? true; quiet = d.bool(forKey: "quiet")
+        crossfade = d.object(forKey: "crossfade") as? Int ?? 6; homeKbps = d.integer(forKey: "home"); awayKbps = d.integer(forKey: "away"); deviceName = d.string(forKey: "name") ?? DEVICE
+        endless = d.object(forKey: "endless") as? Bool ?? true; saver = d.bool(forKey: "saver"); likedOffline = d.bool(forKey: "likedOffline"); shared = d.object(forKey: "shared") as? Bool ?? true; together = d.object(forKey: "together") as? Bool ?? true; quiet = d.bool(forKey: "quiet")
         recents = d.data(forKey: "recents").flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? []
         token = Engine.folder == nil ? Self.key(nil) : nil; base = d.string(forKey: "base").flatMap { servers.contains($0) ? $0 : nil } ?? servers.first ?? ""
     }
@@ -327,7 +315,8 @@ public enum Api {
         }
     }
     public static func like(_ id: String, _ on: Bool) async throws { try await call(on ? "POST" : "DELETE", "/UserFavoriteItems/\(id)", ["userId": me]) }
-    public static func createPlaylist(_ n: String, _ ids: [String] = []) async throws -> String { try await call("POST", "/Playlists", body: ["Name": n, "Ids": ids, "UserId": me, "MediaType": "Audio", "IsPublic": false])["Id"] as? String ?? "" }
+    /// A song that is in the list twice goes in once: Jellyfin can't take out or move one copy.
+    public static func createPlaylist(_ n: String, _ ids: [String] = []) async throws -> String { var had = Set<String>(); let ids = ids.filter { had.insert($0).inserted }; return try await call("POST", "/Playlists", body: ["Name": n, "Ids": ids, "UserId": me, "MediaType": "Audio", "IsPublic": false])["Id"] as? String ?? "" }
     public static func add(_ ids: [String], to p: String) async throws { for i in stride(from: 0, to: ids.count, by: 80) { try await call("POST", "/Playlists/\(p)/Items", ["ids": ids[i..<min(i + 80, ids.count)].joined(separator: ","), "userId": me]) } }
     public static func rename(_ p: String, _ n: String) async throws { try await call("POST", "/Playlists/\(p)", body: ["Name": n]) }
     public static func remove(_ entry: String, from p: String) async throws { try await call("DELETE", "/Playlists/\(p)/Items", ["entryIds": entry]) }

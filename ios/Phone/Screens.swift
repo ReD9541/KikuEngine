@@ -265,15 +265,15 @@ struct AddressesView: View { let ui = Ui.shared; @State private var home = Store
         Pill(text: "Save and connect", wide: true) { if let wrong = Store.shared.setServers(home + "\n" + away) { return ui.say(wrong) }; ui.run { ui.say(await Api.connect() ? Store.shared.online! : "Can't reach either address."); ui.version += 1 } } }.padding(24) } } }
 struct LooksView: View { let ui = Ui.shared
     var body: some View { Scroll { TopBar(title: "Look") { ui.back() }.padding(.bottom, 10)
-        ForEach(LOOKS.map(\.now)) { k in let on = k.id == L.id; Button { withAnimation { Store.shared.lookId = k.id } } label: { HStack(spacing: 16) {
+        ForEach(LOOKS.map(\.now)) { k in let on = k.id == L.id; Button { withAnimation { Prefs.shared.lookId = k.id } } label: { HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) { Logo(size: 20, disc: k.accent, ink: k.onAccent); RoundedRectangle(cornerRadius: 5).fill(k.high); Capsule().fill(k.text).frame(width: 50, height: 6); RoundedRectangle(cornerRadius: 4).fill(k.accent).frame(height: 12) }.padding(10).frame(width: 84, height: 112).background(k.bg, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(L.line) }.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) { Text(k.name).font(.k(18, .bold)); Text(k.about).font(.k(14)).foregroundStyle(L.sub).multilineTextAlignment(.leading) }; Spacer(minLength: 0)
             if on { Ic("check", 12).foregroundStyle(L.onAccent).frame(width: 26, height: 26).background(L.accent, in: Circle()) }
         }.padding(14).panel().contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).padding(.horizontal, 16).padding(.vertical, 7) }
         let fixed = L.id == "contract"
         HStack(spacing: 6) { Text("Brightness").font(.k(16, .bold)).foregroundStyle(fixed ? L.sub : L.text); Spacer(minLength: 0)
-            ForEach([("auto", "Auto"), ("day", "Day"), ("night", "Night")], id: \.0) { id, name in let on = fixed ? id == "night" : Store.shared.tone == id
-                Button { withAnimation { Store.shared.tone = id } } label: { Text(name).font(.k(13, .bold)).foregroundStyle(on ? L.onAccent : L.sub).padding(.horizontal, 14).frame(minHeight: 44).background(on ? L.accent : L.high, in: Capsule()) }.buttonStyle(.plain).disabled(fixed).accessibilityAddTraits(on ? .isSelected : []) }
+            ForEach([("auto", "Auto"), ("day", "Day"), ("night", "Night")], id: \.0) { id, name in let on = fixed ? id == "night" : Prefs.shared.tone == id
+                Button { withAnimation { Prefs.shared.tone = id } } label: { Text(name).font(.k(13, .bold)).foregroundStyle(on ? L.onAccent : L.sub).padding(.horizontal, 14).frame(minHeight: 44).background(on ? L.accent : L.high, in: Capsule()) }.buttonStyle(.plain).disabled(fixed).accessibilityAddTraits(on ? .isSelected : []) }
         }.padding(.horizontal, 14).padding(.vertical, 8).panel().padding(.horizontal, 16).padding(.vertical, 7)
         Text(fixed ? "Contract is always night." : "Auto follows your \(PAD ? "iPad" : "iPhone")'s dark mode.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 20).padding(.vertical, 8) } } }
 #endif

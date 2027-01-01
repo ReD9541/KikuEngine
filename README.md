@@ -8,11 +8,11 @@ The music player behind [Kiku](../../../Kiku), with ready-made music screens for
 |---|---|---|
 | Player, queue, crossfade, downloads | `Playback`, `Fade`, `Store` | `Playback`, `Fade` |
 | Sign-in, server and library | `Api`, `Pages`, `Lists`, `Kept`, `Credits`, `Mixes` | the same, plus `Covers` |
-| Settings | `Store`, `Asian` (songs to leave out) | `Store` in `Api`, `Asian` |
+| Settings of the music | `Store`, `Asian` (songs to leave out) | `Store` in `Api`, `Asian` |
 | Playing across devices | `Connect`, `Shared` | `Connect`, `Shared` |
 | Menus, hearts and settings, the same in every app | `Acts` (`acts`, `Likes`, `options`) | `MusicUi` (`acts`, `options`), in `KikuMusic` |
 | Music screens | for a TV and its remote, the `tv` module: `TvMusic`, `Kit` | for iPad and Mac, `KikuMusic`: `MusicTab`, `MusicPage`, `Kit` |
-| A whole phone app, in Kiku's looks | the `phone` module: `PhoneMusic` | `KikuPhone`: `PhoneMusic` |
+| A whole phone app, in Kiku's looks, with its own settings (look, first page, lyrics) | the `phone` module: `PhoneMusic`, `Prefs` | `KikuPhone`: `PhoneMusic`, `Prefs` |
 | What the app gives it | `Host` | `Engine` |
 
 `Deck` is what screens should use: it controls this device's music, or another device's when that is where it plays.
@@ -87,12 +87,12 @@ With nothing set, everything is saved and named as Kiku has it.
 A device tells those that control it how loud it is, and they can change it from 0 to 100.
 
 - **Android:** the phone's own media volume, the one its buttons change, so the number is what you hear. It moves in the phone's own steps. Where it can't be changed, as on some TVs, no volume is offered.
-- **iPhone, iPad and Mac:** the player's own volume, on top of the device's, because iOS lets no app set that one. It goes back to 100 when the app restarts.
+- **iPhone, iPad and Mac:** the player's own volume, on top of the device's, because iOS lets no app set that one. It goes back to 100 when the app restarts. In `KikuMusic` a slider for it appears in the player once another device has turned it down, unless the app has its own (`Kit.volume`).
 
 Wi-Fi quality, crossfade, gapless, normalise volume and autoplay are the same on all devices of one account. Mobile data quality and data saver stay on each device,
 so a change elsewhere never costs you mobile data. Everything else, such as the look and downloads, stays local too.
 
-- **The last change wins**, per setting. A device that was away catches up when it connects again.
+- **The last change wins**, per setting. A device that was away catches up when it connects again, and a change the server couldn't take is sent again every 10 seconds until it arrives.
 - Settings nobody has changed since this was added keep their own value, until you control another device: then this one takes over that device's.
 - With "Let other devices play here" off, a device takes over settings only from the device it controls, and its volume can't be changed from elsewhere.
 - Values that make no sense are ignored, and so are messages an older version doesn't know. Volume and settings are hidden for a device that doesn't report them.
@@ -111,7 +111,7 @@ The version is the one line in `ios/Sources/Version.swift`; Android reads it fro
 
 Add app names (`./rebuild.sh kiku-iphone`) for only those, for example after an update that stopped halfway. A new app is one line in `APPS` at the top of the script.
 
-**To change the engine:** change it, raise the version, run `./rebuild.sh`, commit, merge into `main`, and `git tag -a v<version> -m "- What changed"`, in words for the people who use the apps. An update refuses an engine that isn't exactly the tagged version. Each Android app also needs its own version raised, with a section in its `CHANGELOG.md`, or its updater wouldn't offer the build. The job below does that by itself.
+**To change the engine:** change it, raise the version, run `./rebuild.sh`, commit, merge into `main`, and `git tag -a v<version> -m "- What changed"`, in words for the people who use the apps. An update refuses an engine that isn't exactly the tagged version. An Android app is only offered as an update with a higher version, so `--update` raises it where needed: when this version is out already, has no section in `CHANGELOG.md`, or lines wait there under Unreleased. The tag's words and those lines become the new section, committed on `feature/engine` and merged once everything is built. The dry run shows it as `2.11.1 > 2.11.4`.
 
 - **Last number:** a fix. **Middle number:** something new that apps may use.
 - **First number:** a breaking change, so apps have to change their code. That is anything an app uses that is removed, renamed or starts to need something more (`Host`, `Engine`, `Deck`, `Store`, a new required call at start, a newer Android or iOS), and any change to the names under "Keep these as they are".
@@ -149,7 +149,7 @@ Installed apps find their sign-in, settings, queue and downloads by them:
 - the setting names, file names, and the Keychain item `kiku`
 - the client name `Kiku` (in Kiku and RedHUD) and the `kiku:` messages, by which devices recognise each other
 
-An app can put a list of explicit song ids in `explicit.txt`, in its assets (Android) or its bundle (Apple). It isn't part of the engine.
+An app can put a list of explicit song ids in `explicit.txt`, in its assets (Android) or its bundle (Apple). It isn't part of the engine, and must never be in it: this project is public. There is one list, in the private RedTV project (`ios/Brand`). The Android apps have a link to it, and `rebuild.sh` copies it into Kiku for iPhone before each build.
 
 ## Test
 

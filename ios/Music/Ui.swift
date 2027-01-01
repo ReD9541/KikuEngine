@@ -52,6 +52,9 @@ import SwiftUI
 /// The server's answer, or the copy kept from last time when it can't be reached.
 @MainActor func answer<D>(_ f: () async throws -> D) async throws -> D { do { return try await f() } catch let e where !(e is ApiError) && !(e is CancellationError) { do { return try await Pages.$only.withValue(true) { try await f() } } catch { throw e } } }
 
+/// Jellyfin takes out every copy of a song when one is removed, and moves the first.
+public let TWICE = "This song is in the playlist more than once, and Jellyfin would remove every copy."
+
 /// The sleep timer's choices, in minutes. 0 is the end of the song.
 public let SLEEPS = [("5 minutes", 5), ("15 minutes", 15), ("30 minutes", 30), ("45 minutes", 45), ("1 hour", 60), ("End of this song", 0)]
 
@@ -74,8 +77,7 @@ extension MusicUi {
         if song { if i.albumId != nil { go.append(Act(id: "album", name: "Go to album", icon: "square.stack") { self.openAlbum(i) }) }; go.append(Act(id: "credits", name: "Credits", icon: "person.text.rectangle") { self.credits = i }) }
         if song || i.type == "MusicAlbum", i.artistId != nil { go.append(Act(id: "artist", name: "Go to artist", icon: "music.mic") { self.openArtist(i) }) }
         if let list, list.type == "Playlist", let e = i.entryId { go.append(Act(id: "remove", name: "Remove from this playlist", icon: "minus.circle") { self.run {
-            // Jellyfin takes out every copy of a song when one is removed, so repeats are left alone.
-            if try await Api.tracks(list, every: true).count(where: { $0.id == i.id }) > 1 { return self.say("This song is in the playlist more than once, and Jellyfin would remove every copy.") }
+            if try await Api.tracks(list, every: true).count(where: { $0.id == i.id }) > 1 { return self.say(TWICE) }
             try await Api.remove(e, from: list.id); self.version += 1; self.say("Removed from \(list.name)") } }) }
         if i.type == "Playlist" { go.append(Act(id: "likeall", name: "Add all to \(Engine.liked)", icon: "heart.text.square") { self.likeAll(i) }); edit = [Act(id: "rename", name: "Rename…", icon: "pencil") { self.renaming = i }, Act(id: "delete", name: "Delete playlist…", icon: "trash", danger: true) { self.dropping = i }] }
         return [play, keep, go, edit].filter { !$0.isEmpty }

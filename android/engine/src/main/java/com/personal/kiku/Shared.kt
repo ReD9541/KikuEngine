@@ -6,7 +6,8 @@ import kotlin.math.roundToInt
 object Shared {
     /** A setting and when it was last changed, in milliseconds. 0 means never. */
     data class Mark(val value: Any, val at: Long)
-    private val RATES = listOf(0, 320, 256, 160, 96)
+    /** 192 and 128 were choices in older versions, and may still be set. */
+    private val RATES = listOf(0, 320, 256, 192, 160, 128, 96)
     /** 0 to 100, or null for anything that isn't a number. */
     fun volume(v: Any?) = (v as? Number)?.toDouble()?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)?.roundToInt()
     private fun clean(name: String, v: Any?): Any? = when (name) {

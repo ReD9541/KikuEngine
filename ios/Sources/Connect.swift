@@ -34,9 +34,11 @@ public struct Device: Identifiable, Equatable {
     /// When you last moved another device's volume, and what it said (with its id) while you did: that may still be about an earlier step.
     @ObservationIgnored private var volumeAt = Date.distantPast; @ObservationIgnored private var late: (String, Int)?; @ObservationIgnored private var turning: Task<Void, Never>?
     private static let settle = 1.5
+    /// When to send the shared settings again, because the server couldn't be reached.
+    @ObservationIgnored private var unsent: Date?
     private var play: Playback { .shared }
     /// Forgets the other devices and who was watching, for when someone else signs in.
-    func reset() { hang(); leave(); others = []; error = nil; me = nil; watchers = [:]; told = nil; moving = false; retryAt = .distantPast }
+    func reset() { hang(); leave(); others = []; error = nil; me = nil; watchers = [:]; told = nil; moving = false; unsent = nil; retryAt = .distantPast }
 
     public func start() { Task { var last = Date.now; while true { let t = Date.now; tick(t, t.timeIntervalSince(last)); last = t; try? await Task.sleep(for: .seconds(0.5)) } } }
     private func tick(_ t: Date, _ passed: Double) {
@@ -48,6 +50,7 @@ public struct Device: Identifiable, Equatable {
         if !want { if socket != nil { hang() }; if Store.shared.token == nil, remote != nil || !others.isEmpty { leave(); others = [] } }
         else if socket == nil { if t >= retryAt { dial() } }
         else if t.timeIntervalSince(lastBeat) > 25 { beat() }
+        if want, socket != nil, let u = unsent, t >= u { tellSettings(ask: true) }
         if want, visible, t.timeIntervalSince(polledAt) >= (remote != nil || choosing ? 2 : 8) { look() }
     }
 
@@ -127,10 +130,13 @@ public struct Device: Identifiable, Equatable {
     }
     /// Sends the shared settings to your other devices. With `ask` they answer with theirs, to catch up on what changed while this one was away.
     func tellSettings(ask: Bool = false) {
-        if Store.shared.token == nil { return }; tellAll()
-        let before = line; line = Task { await before?.value; guard let all = try? await Api.sessions() else { return }
+        if Store.shared.token == nil { return }; unsent = nil; tellAll()
+        let before = line, who = Store.shared.userId; line = Task { await before?.value; if who != Store.shared.userId { return }; do { let all = try await Api.sessions()
             let text = settings(ask ? all.first { $0.kiku && $0.id == Store.shared.deviceId }?.session : nil)
-            for d in all where d.kiku && d.open && d.id != Store.shared.deviceId && d.user == Store.shared.userId { try? await Api.tell(d.session, text) } }
+            for d in all where d.kiku && d.open && d.id != Store.shared.deviceId && d.user == Store.shared.userId {
+                // A device that has just left asks for the settings when it is back.
+                do { try await Api.tell(d.session, text) } catch let e as ApiError where e.code < 500 {} }
+        } catch { if who == Store.shared.userId { unsent = .now + 10 } } }
     }
     private func adopt(_ theirs: Any?, ties: Bool) {
         guard let theirs = theirs as? [String: Any] else { return }

@@ -12,7 +12,7 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
 /// Where you are in the app, plus the open panel and short messages.
 @Observable @MainActor final class Ui: Shell {
     static let shared = Ui(); private let music = MusicUi.shared
-    var tab = Store.shared.startTab; var paths: [String: [Page]] = [:]; var over: [Over] = []; var sheet: Sheet?; var note: String?; var top = 59.0; var foot = 0.0; var dock = 0.0; /// True when there's room for the iPad layout. An iPad sharing its screen with another app gets the phone's.
+    var tab = Prefs.shared.startTab; var paths: [String: [Page]] = [:]; var over: [Over] = []; var sheet: Sheet?; var note: String?; var top = 59.0; var foot = 0.0; var dock = 0.0; /// True when there's room for the iPad layout. An iPad sharing its screen with another app gets the phone's.
     var wide = PAD; @ObservationIgnored private var noted = 0
     /// Where the lyrics card is on the player, and a picture of the lyrics page to open out of it.
     @ObservationIgnored var slot = CGRect.zero; @ObservationIgnored var still: UIImage?
@@ -51,7 +51,7 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
 private struct PhoneDark: UIViewRepresentable {
     final class Spy: UIView {
         override func didMoveToWindow() { guard let s = window?.windowScene else { return }; tell(s); s.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (s: UIWindowScene, _) in self.tell(s) } }
-        private func tell(_ s: UIWindowScene) { let d = s.traitCollection.userInterfaceStyle == .dark; DispatchQueue.main.async { if Store.shared.phoneDark != d { Store.shared.phoneDark = d } } }
+        private func tell(_ s: UIWindowScene) { let d = s.traitCollection.userInterfaceStyle == .dark; DispatchQueue.main.async { if Prefs.shared.phoneDark != d { Prefs.shared.phoneDark = d } } }
     }
     func makeUIView(context: Context) -> Spy { let v = Spy(); v.isUserInteractionEnabled = false; return v }
     func updateUIView(_ v: Spy, context: Context) {}
@@ -71,7 +71,7 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 }
 
 struct Main: View {
-    let ui = Ui.shared, play = Deck.shared, down = Downloads.shared; @State private var seen: Set<String> = [Store.shared.startTab]
+    let ui = Ui.shared, play = Deck.shared, down = Downloads.shared; @State private var seen: Set<String> = [Prefs.shared.startTab]
     var body: some View {
         ZStack(alignment: .bottom) {
             HStack(spacing: 0) { if ui.wide { Rail() }

@@ -34,7 +34,7 @@ class Sheet(val kind: String, val item: Item? = null, val list: Item? = null, va
 
 /** Where you are in the app, plus the open panel and short messages. */
 class Ui(override val scope: CoroutineScope) : Shell {
-    var tab by mutableStateOf(Store.startTab); private set
+    var tab by mutableStateOf(Prefs.startTab); private set
     private val stacks = listOf("Home", "Search", "Library").associateWith { mutableStateListOf(Page(it)) }
     val stack get() = stacks.getValue(tab)
     val page get() = stack.last()

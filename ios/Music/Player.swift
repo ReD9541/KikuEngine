@@ -39,10 +39,16 @@ struct NowPage: View { let deck = Deck.shared, ui = MusicUi.shared; @State priva
         VStack(spacing: 0) { Scrub(at: deck.position, long: deck.duration, height: 5) { deck.seek($0) }; HStack { Text(clock(deck.position)); Spacer(); Text("-" + clock(deck.duration - deck.position)) }.font(T.data).foregroundStyle(T.sub) }
         Transport(size: 21)
         HStack(spacing: 6) { SleepMenu().labelStyle(.iconOnly).menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(deck.sleepAt != nil || deck.sleepAfterSong ? T.acc : T.ink).frame(width: TOUCH ? 44 : 32, height: TOUCH ? 44 : 30).help("Sleep timer"); Outputs()
-            if let v = kit.volume { v.frame(maxWidth: 170) } }
+            if let v = kit.volume { v.frame(maxWidth: 170) } else if Connect.shared.remote == nil { OwnVolume().frame(maxWidth: 170) } }
         if let r = Connect.shared.remote { Text("Playing on \(r.name)").font(T.data).foregroundStyle(T.acc) } else if Store.shared.quiet { Text("Private session").font(T.data).foregroundStyle(T.acc) }
         Spacer(minLength: 0) } }
 }
+/// The music's own volume, shown from when another device turned it down: an iPad's buttons can't bring that back.
+struct OwnVolume: View { let play = Playback.shared; @State private var shown = false
+    var body: some View { HStack(spacing: 6) { if shown || play.volume < 100 {
+        Image(systemName: "speaker.wave.2.fill").foregroundStyle(T.sub).accessibilityHidden(true)
+        Slider(value: Binding { Double(play.volume) } set: { play.volume = Int($0.rounded()) }, in: 0...100).accessibilityLabel("Volume of the music on this \(DEVICE)") } }
+        .onChange(of: play.volume, initial: true) { if play.volume < 100 { shown = true } } } } // It stays at 100, or it would go from under your finger.
 /// The line being sung at `ms`, or -1 before the first.
 public func sung(_ l: [LyricLine], _ ms: Double) -> Int { l.lastIndex { $0.ms.map { $0 <= ms + 150 } ?? false } ?? -1 }
 struct Words: View { let song: Item; var size = 27.0; let deck = Deck.shared; @State private var lines: [LyricLine]?; @State private var at = -1; @State private var over = false

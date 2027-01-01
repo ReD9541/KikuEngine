@@ -9,7 +9,8 @@ enum Shared {
     static func volume(_ v: Any?) -> Int? { number(v).map { Int(min(100, max(0, $0)).rounded()) } }
     private static func clean(_ name: String, _ v: Any?) -> NSNumber? {
         switch name {
-        case "home": return number(v).flatMap { [0, 320, 256, 160, 96].contains($0) ? NSNumber(value: Int($0)) : nil }
+        // 192 and 128 were choices in older versions, and may still be set.
+        case "home": return number(v).flatMap { [0, 320, 256, 192, 160, 128, 96].contains($0) ? NSNumber(value: Int($0)) : nil }
         case "crossfade": return number(v).map { NSNumber(value: Int(min(12, max(0, $0)))) }
         default: guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }; return n
         }

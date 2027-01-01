@@ -32,14 +32,14 @@ private let NIGHT = [
          mini: Color(hex: 0x2A2D31), miniAccent: Color(hex: 0x9DB7D6), hue: Color(hex: 0x34445A), lyrics: Color(hex: 0x34445A), liked: Color(hex: 0x4F6F97), likedTop: Color(hex: 0x34445A), line: Color(hex: 0x8B9097), track: Color(hex: 0x3A3E44), danger: Color(hex: 0xFF8A80), mid: Color(hex: 0x1F2732)),
 ]
 /// The look you chose in Settings. Reading it in a page redraws that page when it changes.
-public var L: Look { (LOOKS.first { $0.id == Store.shared.lookId } ?? LOOKS[0]).now }
+public var L: Look { (LOOKS.first { $0.id == Prefs.shared.lookId } ?? LOOKS[0]).now }
 
 extension Look {
     /// What you press on the player. By day it takes the accent; the dark looks leave it the colour of the words.
     var knob: Color { light ? accent : text }
     var knobInk: Color { light ? onAccent : bg }
     /// The theme in the brightness you chose.
-    var now: Look { let s = Store.shared; return s.tone == "night" || s.tone == "auto" && s.phoneDark ? NIGHT.first { $0.id == id } ?? self : self }
+    var now: Look { let s = Prefs.shared; return s.tone == "night" || s.tone == "auto" && s.phoneDark ? NIGHT.first { $0.id == id } ?? self : self }
 }
 /// A cherry blossom, five petals round the middle.
 struct Blossom: Shape {

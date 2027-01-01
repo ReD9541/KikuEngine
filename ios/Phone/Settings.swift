@@ -55,7 +55,7 @@ struct SettingsFind: View { let ui = Ui.shared; @State private var text = ""
         VStack(spacing: 0) { Head(title: "Search settings"); SearchBox(text: $text, hint: "What are you looking for?", focus: true).padding(.horizontal, 16).padding(.vertical, 8)
             Scroll { if !find.isEmpty, hits.isEmpty { Notice(text: "No setting matches “\(text.trimmingCharacters(in: .whitespaces))”.") }; ForEach(hits, id: \.0) { name, page, _ in Opt(name, page) { ui.push("Set", Item(id: page, name: page, type: "Set")) } } } } } }
 
-struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloads.shared; @Bindable var s = Store.shared
+struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloads.shared; @Bindable var s = Store.shared; @Bindable var own = Prefs.shared
     @State private var asking = ""; @State private var held: Int?; @State private var counts: String?; @State private var owner = false
     private func ask(_ k: String) -> Binding<Bool> { Binding { asking == k } set: { if !$0, asking == k { asking = "" } } }
     private func fact(_ t: String, _ sub: String) -> some View { VStack(alignment: .leading, spacing: 2) { Text(t).font(.k(16, .medium)); Text(sub).font(.k(13)).foregroundStyle(L.sub) }.padding(.horizontal, 16).padding(.vertical, 8) }
@@ -69,11 +69,11 @@ struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloa
     }
     @ViewBuilder private var display: some View {
         Opt("Look", L.name) { ui.push("Looks") }
-        Opt("Open Kiku on", tab(s.startTab)) { pick("Open Kiku on", s.startTab, ["Home", "Search", "Library"], tab) { s.startTab = $0 } }
+        Opt("Open Kiku on", tab(own.startTab)) { pick("Open Kiku on", own.startTab, ["Home", "Search", "Library"], tab) { own.startTab = $0 } }
         Setting("explicit"); Setting("asian")
         H2(text: "Lyrics", top: 18, size: 17)
-        SwitchRow(title: "Show lyrics on the player", sub: "You can see them under the controls", on: $s.lyrics)
-        SwitchRow(title: "Keep the screen on for lyrics", sub: "While the lyrics page is open", on: $s.awake)
+        SwitchRow(title: "Show lyrics on the player", sub: "You can see them under the controls", on: $own.lyrics)
+        SwitchRow(title: "Keep the screen on for lyrics", sub: "While the lyrics page is open", on: $own.awake)
     }
     @ViewBuilder private var playback: some View {
         Setting("crossfade") { $0 == 0 ? $1 : "Songs overlap by \($1)" }; Setting("gapless"); Setting("level"); Setting("endless")
