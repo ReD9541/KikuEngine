@@ -1,5 +1,11 @@
 import Foundation
 
+/// Where the song now at `to` of `shown` goes in `all`, the whole playlist, which can hold songs a setting hides. All are entry ids.
+public func placeIn(_ all: [String], _ shown: [String], _ to: Int) -> Int {
+    let rest = all.filter { $0 != shown[to] }
+    return to > 0 ? (rest.lastIndex(of: shown[to - 1]) ?? -1) + 1 : shown.count > 1 ? rest.firstIndex(of: shown[1]) ?? 0 : 0
+}
+
 /// Volume and stream settings as devices send them to each other. On its own so it can be tested.
 enum Shared {
     /// A setting and when it was last changed, in milliseconds. 0 means never.

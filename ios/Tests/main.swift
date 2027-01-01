@@ -21,4 +21,6 @@ check("qualities of older versions count too", [192, 128].allSatisfy { newer("{\
 check("the device you control wins a tie", newer(#"{"crossfade":[2,0]}"#).isEmpty && newer(#"{"crossfade":[2,0],"level":[true,100]}"#, ties: true) == ["crossfade": .init(value: 2, at: 0)])
 check("settings ignore junk", newer(#"{"home":[123,200],"level":[1,200],"crossfade":["6",200],"away":[96,200]}"#).isEmpty && newer(#"{"home":[160],"level":[],"crossfade":[4,9e18]}"#).isEmpty && newer(#"{"home":[160,-1],"level":[false,"200"]}"#).isEmpty)
 check("crossfade stays within range", newer(#"{"crossfade":[99,200]}"#) == ["crossfade": .init(value: 12, at: 200)])
+let whole = ["a", "hidden", "b", "c"]
+check("a moved song lands next to what is shown around it", placeIn(whole, ["c", "a", "b"], 0) == 0 && placeIn(whole, ["a", "c", "b"], 1) == 1 && placeIn(whole, ["b", "c", "a"], 2) == 3 && placeIn(["hidden", "a", "b"], ["b", "a"], 0) == 1)
 if bad > 0 { fatalError("\(bad) failed") }
