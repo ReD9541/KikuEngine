@@ -54,6 +54,12 @@ fun Shell.like(i: Item) = tryTo { say(Likes.flip(i)); if (i.type == "Audio" && L
 /** Jellyfin takes out every copy of a song when one is removed, and moves the first. */
 const val TWICE = "This song is in the playlist more than once, and Jellyfin would remove every copy."
 
+/** Where the song now at [to] of [shown] goes in [all], the whole playlist, which can hold songs a setting hides. All are song ids. */
+fun placeIn(all: List<String>, shown: List<String>, to: Int): Int {
+    val rest = all - shown[to]
+    return if (to > 0) rest.lastIndexOf(shown[to - 1]) + 1 else rest.indexOf(shown.getOrNull(1)).coerceAtLeast(0)
+}
+
 /** One line of a menu. [id] lets an app choose a picture for it. */
 class Act(val id: String, val name: String, val on: Boolean = false, val danger: Boolean = false, val run: () -> Unit)
 

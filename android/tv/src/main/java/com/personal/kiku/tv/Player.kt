@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +30,7 @@ import androidx.media3.common.Player.REPEAT_MODE_ONE
 import com.personal.kiku.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,12 +83,17 @@ import java.util.Locale
     val state = rememberLazyListState(at); var inside by remember { mutableStateOf(false) }
     // Follows the music, unless you are looking through the list.
     LaunchedEffect(at) { if (!inside) state.animateScrollToItem(at) }
-    LazyColumn(Modifier.onFocusChanged { inside = it.hasFocus }, state, PaddingValues(6.dp)) { items(list.size, key = { list[it].uid.let { u -> if (u == 0L) "at$it" else u } }) { n -> val q = list[n]; val now = n == at; val sub = if (now) kit.onChosen else kit.sub
-        kit.Press({ Deck.jump(n) }, Modifier.fillMaxWidth(), RoundedCornerShape(10.dp), if (now) kit.chosen else Color.Transparent, null, { menu(q, uid = q.uid) }) { Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(34.dp)) { if (now) kit.Bars(Deck.playing) else if (n > at) Text("${n - at}", style = kit.small) }
+    // Only what is still to come can be moved, and another app's queue can't be.
+    val scope = rememberCoroutineScope(); val ordered = Connect.remote?.kiku != false
+    fun move(uid: Long, by: Int) { val q = Deck.queue; val n = q.indexOfFirst { it.uid == uid }; val to = n + by
+        if (n > Deck.index && to > Deck.index && to < q.size) { Deck.move(n, to); scope.launch { state.animateScrollToItem((to - 3).coerceAtLeast(0)) } } }
+    LazyColumn(Modifier.onFocusChanged { inside = it.hasFocus }, state, PaddingValues(6.dp)) { items(list.size, key = { list[it].uid.let { u -> if (u == 0L) "at$it" else u } }) { n -> val q = list[n]; val now = n == at; val held = q.uid != 0L && moving == q.uid; val lit = now || held; val sub = if (lit) kit.onChosen else kit.sub
+        val start: (() -> Unit)? = if (n > at && q.uid != 0L && ordered) ({ moving = q.uid }) else null
+        Movable(held, { move(q.uid, it) }, { moving = null }) { focus -> kit.Press({ Deck.jump(n) }, Modifier.fillMaxWidth(), RoundedCornerShape(10.dp), if (lit) kit.chosen else Color.Transparent, focus, { menu(q, uid = q.uid, move = start) }) { Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(34.dp)) { if (now) kit.Bars(Deck.playing) else if (held) Icon(Icons.Default.SwapVert, "Moving", Modifier.size(18.dp), kit.onChosen) else if (n > at) Text("${n - at}", style = kit.small) }
             Art(q, 240, Modifier.size(38.dp).clip(RoundedCornerShape(8.dp))); Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) { Text(q.name, style = kit.label, color = if (now) kit.onChosen else kit.ink, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(q.artist, style = kit.small, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(clock(q.durationMs), style = kit.small, color = sub) } } } }
+            Column(Modifier.weight(1f)) { Text(q.name, style = kit.label, color = if (lit) kit.onChosen else kit.ink, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(q.artist, style = kit.small, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(clock(q.durationMs), style = kit.small, color = sub) } } } } }
 }
 
 @Composable private fun TvMusic.Lyrics(song: Item) {
