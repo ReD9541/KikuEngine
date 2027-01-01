@@ -118,7 +118,7 @@ Add app names (`./rebuild.sh kiku-iphone`) for only those, for example after an 
 
 ### One push for every app
 
-Turned on, a push of a new engine version updates every app in `APPS`, without a question: that push is the go-ahead. It is **off** until you turn it on, on the Mac that has the signing keys:
+Turned on, a push of a new engine version updates your own devices and the home server, without a question: that push is the go-ahead. Nothing else goes out in public: that waits for `--release`. It is **off** until you turn it on, on the Mac that has the signing keys:
 
 ```bash
 git config core.hooksPath hooks            # on
@@ -128,10 +128,12 @@ git config --unset core.hooksPath          # off
 ```bash
 ./rebuild.sh --auto --dry-run              # what the next push would do
 git push origin main v1.5.0                # the branch and its tag together
+./rebuild.sh --release                     # publish what waits; asks first
 ```
 
-It tests the engine, raises the version of each Android app with the tag's words in its changelog, builds everything, and only then publishes and installs. Then a notification says what was updated.
+It tests the engine, raises the version of each Android app with the tag's words in its changelog, builds everything, and only then publishes and installs. Then a notification says what was updated, and what waits for you.
 
+- **Public projects wait.** If an app's GitHub project isn't private (JellyTV), or GitHub can't say, the app is built and kept, and nothing of it is pushed. `./rebuild.sh --release` shows all that waits, asks once, and publishes it. A newer version takes the place of one that waits. If the project got other commits meanwhile, it says so, and `./rebuild.sh --update <app>` builds and publishes it instead.
 - **Nothing goes out** if a test or build fails, or if the tag has no words.
 - **An app is left out** if it has uncommitted changes, or commits that weren't pushed yet, which would go out along with it. So is ReD TV while it is open on the Mac. A device that is asleep doesn't hold up the others.
 - **What was left** comes with the next push, or with `./rebuild.sh --update <app>`.
