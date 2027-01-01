@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Tries what a push sets off, with made-up apps, a made-up GitHub and nothing installed.  ./hooks/test.sh
+# Tries what a push sets off, and an update by hand, with made-up apps, a made-up GitHub and nothing installed.  ./hooks/test.sh
 set -eu
 here=${0:A:h:h} W=$(mktemp -d); W=${W:A}; trap 'rm -rf $W' EXIT
 export HOME=$W/home GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@t PATH=$W/bin:$PATH OUT=$W/out FAIL=
@@ -46,4 +46,13 @@ for r in $A/RedHUD $W/tv/{JellyTV,ReD-TV}; do is "$(git -C $r status --porcelain
 # Once the rest is ready, any push brings only what was left.
 git -C $A/Kiku push -q origin main; : > $OUT; FAIL=; git commit -q --allow-empty -m words; git push -q origin main; waited 'told: Updated'
 is "$(grep -v told $OUT | sed 's#/.*##' | tr '\n' ';')" 'release Kiku 2.11.4;renew install Kiku ;renew ipad install RedTV ;' 'the rest'
+# By hand: only what is out already gets a higher version, and ReD TV, which shares JellyTV's, follows.
+git -C $W/hub/JellyTV tag v1.6.1 main; : > $OUT
+hand() { expect -c 'set timeout 30' -c "spawn ./rebuild.sh --update redhud jellytv redtv-tv" -c "expect {Go ahead?} {send $1} eof {}" -c 'expect eof' > $W/hand }
+hand n; is "$(cat $OUT)" '' 'no is no'; is "$(git -C $W/tv/JellyTV status --porcelain)" '' 'nothing raised after a no'
+grep -q 'jellytv 1.6.1 > 1.6.2' $W/hand && grep -q 'redhud 2.6.1-native:' $W/hand || { cat $W/hand; fail 'what it says first' }
+FAIL=build; hand y; is "$(cat $OUT)$(git -C $W/tv/JellyTV status --porcelain)" '' 'a failed build by hand leaves nothing'
+FAIL=; hand y; is "$(tr '\n' ';' < $OUT)" 'publish RedHUD;release JellyTV 1.6.2;release ReD-TV 1.6.2;' 'by hand'
+for r in $A/RedHUD $W/tv/{JellyTV,ReD-TV}; do is "$(git -C $r status --porcelain)" '' "$r is clean"; done
+sed -i '' 's/^## .Unreleased.$/&\n\n### Fixed\n- New line/' $A/RedHUD/CHANGELOG.md; git -C $A/RedHUD commit -qam line; hand n; grep -q 'redhud 2.6.1-native > 2.6.2-native' $W/hand || { cat $W/hand; fail 'a waiting line needs a version' }
 echo 'All good.'

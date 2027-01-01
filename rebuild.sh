@@ -1,10 +1,10 @@
 #!/bin/zsh
 # Tests the engine and rebuilds every app that uses it. Stops at the first failure.
 #   rebuild.sh [app...]                      test and build only: nothing is published or installed
-#   rebuild.sh --update [app...]             say what will be published and installed, ask, build all, then do it
+#   rebuild.sh --update [app...]             say what will be published and installed, ask, build all, then do it. Raises the version of an Android app that needs it
 #   rebuild.sh --update --dry-run [app...]   only say it, and what is still in the way
 #   rebuild.sh --auto [--dry-run] [app...]   what runs after a push (see hooks/reference-transaction): the same without the question, for the
-#                                            apps that don't have this engine yet. It raises their versions, and leaves out an app with something in the way
+#                                            apps that don't have this engine yet. It leaves out an app with something in the way
 set -u
 setopt pipe_fail
 
@@ -63,6 +63,10 @@ next() {
   n=(${(s:.:)top}); if (( $#n < 3 )); then n+=1; else (( n[3]++ )); fi
   print -r -- ${(j:.:)n}$end
 }
+released() { git -C $(repo $1) ls-remote --exit-code --tags origin refs/tags/v$(version $1) >/dev/null 2>&1 }
+waiting() { sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' $(repo $1)/CHANGELOG.md | grep -qv -e '^## ' -e '^$' }
+# Whether an app needs a higher version: after a push always, so its changelog names the engine. By hand only if this version is out already, has no section yet, or lines wait under Unreleased.
+due() { if [[ $way[$1] == (iphone|ipad|mac) ]]; then false; elif [[ -n $auto ]]; then ! raised $1; else ! grep -qF "## [$(version $1)]" $(repo $1)/CHANGELOG.md || waiting $1 || released $1; fi }
 raised() { [[ $way[$1] == (iphone|ipad|mac) ]] || grep -qF -- "- Music engine $engine" $(repo $1)/CHANGELOG.md }
 # What changed, in the words of the engine's tag.
 notes() { [[ $(git -C $HERE cat-file -t v$engine 2>/dev/null) == tag ]] && git -C $HERE tag -l --format='%(contents)' v$engine | sed '/^$/d; s/^- //; s/^/- /' }
@@ -108,9 +112,7 @@ inway() {
     return
   fi
   if [[ $way[$a] == (publish|release|branded) ]]; then
-    grep -qF "## [$v]" $repo/CHANGELOG.md || echo "$a: CHANGELOG.md has no section for $v."
-    git -C $repo ls-remote --exit-code --tags origin refs/tags/v$v >/dev/null 2>&1
-    case $? in 0) echo "$a: $v is already released, so nobody would be offered this build. Raise its version." ;; 2) ;; *) echo "$a: can't ask GitHub which versions are released." ;; esac
+    released $a; (( $? == 0 || $? == 2 )) || echo "$a: can't ask GitHub which versions are released."
   fi
 }
 plan() {
@@ -119,13 +121,15 @@ plan() {
   tagged || stop+="The engine is not the tagged $engine: raise the version in ios/Sources/Version.swift, commit, and run git tag -a v<version>."
   if [[ -n $auto ]]; then
     [[ $(git -C $HERE rev-parse HEAD) == $(git -C $HERE rev-parse origin/main) ]] || stop+="The engine has commits that aren't pushed."
+  fi
+  if [[ -n $auto ]] || { for a in $picked; do due $a && break; done }; then
     [[ -n $(notes) ]] || stop+="The tag v$engine doesn't say what changed: make it with git tag -a v$engine -m '...', in words for the people who use the apps."
   fi
   for a in $picked; do its=("${(@f)$(inway $a)}"); its=($its); problems+=($its); (( $#its )) || ok+=$a; done
   [[ -z $auto ]] || picked=($ok)
   echo "With engine $engine, this will:"
   for a in $picked; do
-    v=$(version $a) repo=$(repo $a); [[ -z $auto ]] || raised $a || v="$v > $(next $a)"
+    v=$(version $a) repo=$(repo $a); ! due $a || v="$v > $(next $a)"
     case $way[$a] in
       publish) echo "- $a $v: publish to the home server for the tablet's own updater, and install on the tablet if it is connected" ;;
       release|branded) echo "- $a $v: push ${repo:t} to GitHub, make release v${v##* } there with the APK, and publish it where the app looks for updates" ;;
@@ -154,6 +158,8 @@ engine_android() { cd $HERE/android && ./gradlew -q testDebugUnitTest }
 engine_apple() { sh $HERE/ios/Tests/run.sh && cd $HERE && swift test }
 build() {
   cd $ROOT/$folder[$1] || return 1
+  # The list of explicit songs is kept in RedTV, and is a link in the other apps. Kiku for iPhone needs a copy, because renew builds it again elsewhere.
+  [[ $1 != kiku-iphone || ! -f $ROOT/RedTV/ios/Brand/explicit.txt ]] || cp $ROOT/RedTV/ios/Brand/explicit.txt Kiku/ || return 1
   if [[ -f gradlew ]]; then
     # Kept apart, because JellyTV and ReD TV are built in the same place and ReD TV's private addresses must never be in JellyTV's release.
     ./gradlew -q assembleRelease ${${(M)way[$1]:#branded}:+-Pbranding=$BRANDED/branding} && cp app/build/outputs/apk/release/app-release.apk $LOGS/$1.apk; return
@@ -207,15 +213,15 @@ fi
 LOGS=$(mktemp -d)
 for a in $picked; do state[$a]='not built'; done
 raising=
-finish() { [[ -z $raising ]] || { back; tell "A build or test failed, so nothing was updated. See the log." }; summary }
+finish() { [[ -z $raising ]] || { back; [[ -z $auto ]] || tell "A build or test failed, so nothing was updated. See the log." }; summary }
 trap finish EXIT
-if [[ -n $auto ]]; then raising=1; for a in $picked; do raised $a || raise $a || { echo "Couldn't raise the version of $a."; exit 1 }; done; fi
+if [[ -n $update ]]; then raising=1; for a in $picked; do ! due $a || raise $a || { echo "Couldn't raise the version of $a."; exit 1 }; done; fi
 step "Engine tests Android" engine_android
 step "Engine tests Apple" engine_apple
 for a in $picked; do state[$a]=FAILED; step "Build $a" build $a; state[$a]=built; done
 [[ -n $update ]] || exit 0
 raising=
-[[ -z $auto ]] || for a in $picked; do keep $a || { echo "Couldn't commit the new version of $a."; tell "Couldn't commit the new version of $a."; exit 1 }; done
+for a in $picked; do keep $a || { echo "Couldn't commit the new version of $a."; [[ -z $auto ]] || tell "Couldn't commit the new version of $a."; exit 1 }; done
 mkdir -p $DONE
 for a in $picked; do
   state[$a]="built, update FAILED"
