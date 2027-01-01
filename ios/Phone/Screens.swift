@@ -186,7 +186,8 @@ struct DetailView: View { let start: Item; let ui = Ui.shared; @State private va
         if l.value == nil, l.failed { VStack { TopBar(title: start.name) { ui.back() }; Notice(text: "Can't reach your server.", action: "Try again") { ui.run { _ = await Api.connect(); tries += 1 } }; Spacer() } }
         // Until the songs arrive, the page already shows the cover and name you tapped.
         else { let d = l.value ?? Detail(item: start, songs: [], ready: false); switch start.type { case "MusicArtist": ArtistPage(d: d); case "MusicGenre", "Genre": GenrePage(d: d); default: SongsPage(d: d) } }
-    }.task(id: key) { await l.run { part in try await detail(start, part) } } }
+    // What the phone kept shows at once; the server is asked when the page has finished sliding in, so a redraw can't make it stutter.
+    }.task(id: key) { await l.run(wait: 0.4) { part in try await detail(start, part) } } }
 }
 struct Actions<V: View>: View { let d: Detail; var songs: [Item]?; let pin: Pin; @ViewBuilder var start: V; let ui = Ui.shared, play = Deck.shared, down = Downloads.shared
     var body: some View { let songs = songs ?? d.songs; let can = songs.filter { Downloads.native.contains($0.container) }, all = !can.isEmpty && can.allSatisfy { down.songs[$0.id] != nil }, busy = songs.filter { s in down.waiting.contains { $0.id == s.id } }

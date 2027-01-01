@@ -163,7 +163,10 @@ struct VolumeBar: View { let name: String, volume: Int; let set: (Int) -> Void
 /// One of Kiku's own icons, the same drawings as in the Android app, or Apple's for something new.
 struct Ic: View { let name: String, size: Double
     init(_ name: String, _ size: Double) { self.name = name; self.size = size }
-    var body: some View { (UIImage(named: name, in: .module, with: nil) == nil ? Image(systemName: name) : Image(name, bundle: .module)).resizable().frame(width: size * 1.25, height: size * 1.25).accessibilityHidden(true) } }
+    /// Which icons are Kiku's own. Looked up once each, because asking on every redraw is slow enough to make screens stutter.
+    private static var own: [String: Bool] = [:]
+    private var mine: Bool { if let m = Self.own[name] { return m }; let m = UIImage(named: name, in: .module, with: nil) != nil; Self.own[name] = m; return m }
+    var body: some View { (mine ? Image(name, bundle: .module) : Image(systemName: name)).resizable().frame(width: size * 1.25, height: size * 1.25).accessibilityHidden(true) } }
 struct Btn: View { let icon: String, label: String; var tint: Color?; var size = 21.0; let run: () -> Void
     var body: some View { Button(action: run) { Ic(icon, size).foregroundStyle(tint ?? L.text).frame(minWidth: 46, minHeight: 46).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(label) } }
 /// Saves with one tap. Once it's saved the tick opens the playlists, where a song can go in or out of any of them.
