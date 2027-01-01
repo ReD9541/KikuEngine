@@ -5,6 +5,7 @@
 #   rebuild.sh --update --dry-run [app...]   only say it, and what is still in the way
 #   rebuild.sh --auto [--dry-run] [app...]   what runs after a push (see hooks/reference-transaction): the same without the question, for the
 #                                            apps that don't have this engine yet. It leaves out an app with something in the way
+#   rebuild.sh --release                     publish what that run held back, because its GitHub project is public. Asks first
 set -u
 setopt pipe_fail
 
@@ -29,9 +30,10 @@ BRANDED=$ROOT/../tv/ReD-TV
 export JAVA_HOME=${JAVA_HOME:-"/Applications/Android Studio.app/Contents/jbr/Contents/Home"}
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 
-update= dry= auto=; typeset -a names picked; typeset -A folder way state
-for a in "$@"; do case $a in --update) update=1 ;; --dry-run) dry=1 ;; --auto) update=1 auto=1 ;; -*) sed -n '2,7p' "$0"; exit 1 ;; *) picked+=$a ;; esac; done
+update= dry= auto= release=; typeset -a names picked; typeset -A folder way state
+for a in "$@"; do case $a in --update) update=1 ;; --dry-run) dry=1 ;; --auto) update=1 auto=1 ;; --release) release=1 ;; -*) sed -n '2,8p' "$0"; exit 1 ;; *) picked+=$a ;; esac; done
 [[ -n $dry && -z $update ]] && { echo "--dry-run goes with --update or --auto."; exit 1 }
+[[ -n $release ]] && (( $# > 1 )) && { echo "--release goes alone: it publishes everything that waits."; exit 1 }
 for line in $APPS; do
   parts=(${(s:|:)${line// /}}); names+=$parts[1]; folder[$parts[1]]=$parts[2]; way[$parts[1]]=$parts[3]
 done
@@ -52,6 +54,17 @@ tagged() { git -C $HERE diff --quiet v$engine -- Package.swift ios android 2>/de
 
 # What a push brings to an app is noted here, so the next one only does the apps that are behind.
 DONE=$HERE/.git/updated
+# What is public waits here for --release: the app as it was built, its version and its commit.
+HELD=$DONE/held
+# Unless GitHub says it is private.
+public() { [[ $(cd $(repo $1) && gh repo view --json visibility --jq .visibility 2>/dev/null) != PRIVATE ]] }
+hold() {
+  local d=$HELD/$1; rm -rf $d; mkdir -p $d || return 1
+  [[ $way[$1] == publish ]] || cp $LOGS/$1.apk $d/ || return 1
+  version $1 > $d/version && git -C $(repo $1) rev-parse main > $d/commit
+}
+# Whether the commits of this project that aren't pushed are only what waits there.
+held() { cat $HELD/*/commit(N) /dev/null | grep -qx "$(git -C $1 rev-parse main)" }
 behind() { [[ $(cat $DONE/$1 2>/dev/null) != $engine ]] }
 # An Android app is only offered as an update with a higher version. This gives the next one, above everything in its changelog: 1.6.0 > 1.6.1, 2.6-native > 2.6.1-native.
 # JellyTV and ReD TV have one version, so the second keeps what the first was raised to.
@@ -107,7 +120,7 @@ inway() {
     # Work that waits for a yes must not go out along with the engine.
     local -aU both; both=($repo $(git -C $ROOT/$folder[$a] rev-parse --show-toplevel))
     for r in $both; do
-      git -C $r merge-base --is-ancestor main origin/main || echo "$a: ${r:t} has commits that aren't pushed yet, and they would go out too."
+      git -C $r merge-base --is-ancestor main origin/main || held $r || echo "$a: ${r:t} has commits that aren't pushed yet, and they would go out too."
     done
     return
   fi
@@ -132,7 +145,8 @@ plan() {
     v=$(version $a) repo=$(repo $a); ! due $a || v="$v > $(next $a)"
     case $way[$a] in
       publish) echo "- $a $v: publish to the home server for the tablet's own updater, and install on the tablet if it is connected" ;;
-      release|branded) echo "- $a $v: push ${repo:t} to GitHub, make release v${v##* } there with the APK, and publish it where the app looks for updates" ;;
+      release|branded) if [[ -n $auto ]] && public $a; then echo "- $a $v: build it, and keep it until you run ./rebuild.sh --release, because ${repo:t} is public"
+        else echo "- $a $v: push ${repo:t} to GitHub, make release v${v##* } there with the APK, and publish it where the app looks for updates"; fi ;;
       iphone|ipad) echo "- $a $v: install on the $way[$a] with renew, which keeps its own copy of the app and of the engine" ;;
       mac) echo "- $a $v: replace $MAC" ;;
     esac
@@ -187,18 +201,36 @@ mac() {
 update() {
   local repo=$(repo $1)
   case $way[$1] in
-    publish) $repo/publish.sh && { [[ -z $auto ]] || git -C $repo push -q origin main } ;;
-    release|branded) $RELEASE $repo $(version $1) $LOGS/$1.apk ;;
+    publish) $repo/publish.sh && { [[ -z $auto ]] || if public $1; then hold $1; else git -C $repo push -q origin main && rm -rf $HELD/$1; fi } ;;
+    release|branded) if [[ -n $auto ]] && public $1; then hold $1; else $RELEASE $repo $(version $1) $LOGS/$1.apk && rm -rf $HELD/$1; fi ;;
     iphone|ipad) renewed $1 ;;
     mac) mac $1 ;;
   esac
 }
 
-typeset -a left
+typeset -a left waits
 tell() { osascript -e 'on run a' -e 'display notification (item 2 of a) with title (item 1 of a)' -e 'end run' "Music engine $engine" "$1" >/dev/null 2>&1 }
+# Another push while this runs waits its turn, and then finds what is left.
+if [[ -n $auto$release ]]; then mkdir -p $DONE; : >> $DONE/lock; zmodload zsh/system; [[ -n $dry ]] || zsystem flock $DONE/lock; fi
+if [[ -n $release ]]; then
+  picked=($HELD/*(N/:t)); (( $#picked )) || { echo "Nothing is waiting."; exit }
+  echo "This will, for everyone to see:"
+  for a in $picked; do
+    repo=$(repo $a) v=$(<$HELD/$a/version)
+    if [[ $way[$a] == publish ]]; then echo "- $a $v: push ${repo:t} to GitHub"; else echo "- $a $v: push ${repo:t} to GitHub and make release v$v there with the APK"; fi
+    [[ -z $(git -C $repo status --porcelain) ]] || left+="$a: ${repo:t} has uncommitted changes."
+    [[ $(git -C $repo symbolic-ref HEAD) == refs/heads/main && $(git -C $repo rev-parse main) == $(<$HELD/$a/commit) ]] || left+="$a: ${repo:t} has changed since this was built. Build it again and publish it with ./rebuild.sh --update $a"
+  done
+  (( ! $#left )) || { echo "\nIn the way:"; print -rl -- "- "$^left; exit 1 }
+  read -q "?Go ahead? [y/N] " || { echo "\nNothing was done."; exit 1 }; echo
+  for a in $picked; do
+    repo=$(repo $a) v=$(<$HELD/$a/version)
+    if [[ $way[$a] == publish ]]; then git -C $repo push -q origin main; else $RELEASE $repo $v $HELD/$a/$a.apk; fi || { echo "STOPPED: $a still waits. Run this again."; exit 1 }
+    rm -rf $HELD/$a; echo "$a $v is out."
+  done
+  exit
+fi
 if [[ -n $auto ]]; then
-  # Another push while this runs waits its turn, and then finds what is left.
-  mkdir -p $DONE; : >> $DONE/lock; zmodload zsh/system; [[ -n $dry ]] || zsystem flock $DONE/lock
   typeset -a new; for a in $picked; do behind $a && new+=$a; done; picked=($new)
   (( $#picked )) || { echo "Every app has engine $engine."; exit }
   echo "\n$(date '+%F %T')"
@@ -227,9 +259,10 @@ for a in $picked; do
   state[$a]="built, update FAILED"
   # After a push nobody is watching: one device that is asleep doesn't hold up the others.
   if [[ -n $auto ]]; then ( step "Update $a" update $a ) || { left+="$a: the update failed."; continue }; else step "Update $a" update $a; fi
-  tail -1 $LOGS/Update-$a.log; state[$a]=updated; print -r -- $engine > $DONE/$a
+  if [[ -n $auto && -d $HELD/$a ]]; then state[$a]='waits for --release'; else tail -1 $LOGS/Update-$a.log; state[$a]=updated; fi; print -r -- $engine > $DONE/$a
 done
 if [[ -n $auto ]]; then
-  ok=(${(k)state[(R)updated]}); tell "Updated: ${(j:, :)ok:-nothing}.${left:+ Left: ${(j: :)left}}"
+  ok=(${(k)state[(R)updated]}); for a in $HELD/*(N/:t); do waits+="$a $(<$HELD/$a/version)"; done
+  tell "Updated: ${(j:, :)ok:-nothing}.${waits:+ Waiting for you: ${(j:, :)waits}. To publish: ./rebuild.sh --release.}${left:+ Left: ${(j: :)left}}"
   (( ! $#left )) || { echo "\nLeft:"; print -rl -- "- "$^left; echo "For those: ./rebuild.sh --update <app>"; exit 1 }
 fi
