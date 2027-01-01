@@ -266,7 +266,7 @@ object Playback {
     private fun media(i: Item): MediaItem {
         val file = Downloads.local(i.id); val rate = Store.rate.let { if (it == 0 && i.container.lowercase() in FOREIGN) 320 else it }
         val art = Downloads.cover(i.imageId)?.let(Uri::fromFile) ?: Api.image(i.imageId, 1000, i.tag)?.let(Uri::parse)
-        val b = MediaItem.Builder().setMediaId(i.id).setMediaMetadata(MediaMetadata.Builder().setTitle(i.name).setArtist(i.artist)
+        val b = MediaItem.Builder().setMediaId(i.id).setMediaMetadata(MediaMetadata.Builder().setTitle(i.name).setArtist(Asian.credit(i))
             .setAlbumTitle(i.album).setArtworkUri(art).build())
         return when {
             file != null -> b.setUri(Uri.fromFile(file))

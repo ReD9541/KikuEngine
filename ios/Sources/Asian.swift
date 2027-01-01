@@ -22,6 +22,8 @@ import os
     private init() { if on { read() } else { share() } }
 
     private func read() { saved = (try? Data(contentsOf: Self.file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved(); if saved.user != Store.shared.userId { saved = Saved(); saved.user = Store.shared.userId }; share() }
+    /// The artist line for the lock screen, which takes only text: a boxed E in front, as in the lists.
+    public static func credit(_ i: Item) -> String { marked.contains(i.id) ? "\u{1F134} " + i.artist : i.artist }
     private func share() { let n = Now(on: on, out: saved.out, known: saved.known, blocked: explicit ? [] : Self.marked); now.withLock { $0 = n } }
     private func write() { try? FileManager.default.createDirectory(at: Engine.home, withIntermediateDirectories: true); try? JSONEncoder().encode(saved).write(to: Self.file, options: .atomic) }
     /// Changes when mixes made before should be made again.

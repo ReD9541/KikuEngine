@@ -23,6 +23,8 @@ object Asian {
     @Volatile private var active = false
     /** The "Explicit songs" switch. The marked song ids come from `tools/explicit.py`. */
     var explicit by mutableStateOf(true); private set
+    /** The artist line for the lock screen, which takes only text: a boxed E in front, as in the lists. */
+    fun credit(i: Item) = if (i.id in marked) "\uD83C\uDD34 ${i.artist}" else i.artist
     var marked: Set<String> = emptySet(); private set
     @Volatile private var blocked: Set<String> = emptySet()
     /** How far the first look through the lyrics is, in percent. */
