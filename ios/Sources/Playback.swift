@@ -181,17 +181,25 @@ public let SIMILAR = "Similar songs"
         }
     }
     private init() {
+        Diary.note("app opened, engine \(Engine.version)")
         watch()
         let n = NotificationCenter.default
         n.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] x in self?.ended(x.object as? AVPlayerItem) }
         n.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] x in if let i = x.object as? AVPlayerItem, i !== self?.other.currentItem { self?.failed() } }
+        // A piece of a stream that didn't arrive. No address or message: those can tell which song it was.
+        n.addObserver(forName: AVPlayerItem.newErrorLogEntryNotification, object: nil, queue: .main) { [weak self] x in
+            guard let self, let i = x.object as? AVPlayerItem, let e = i.errorLog()?.events.last else { return }
+            Diary.note("a piece didn't load, \(i === player.currentItem ? "this" : "another") song: \(e.errorDomain) \(e.errorStatusCode)")
+        }
         #if os(iOS)
         if Engine.controls { try? AVAudioSession.sharedInstance().setCategory(.playback) }
         n.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] x in
             Diary.note("interruption \(x.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue ? "over, resume \(x.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)" : "began, reason \(x.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 0)")")
-            guard let i = x.userInfo, i[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue, AVAudioSession.InterruptionOptions(rawValue: i[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume) else { return }
+            guard let i = x.userInfo, i[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue else { return }
             // Only if it was the interruption that stopped the music, not you.
-            if let self, wants, player.currentItem != nil { player.play() }
+            guard let self, wants, player.currentItem != nil else { return }
+            reload() // Also when iOS says to stay paused, so that play then starts at once.
+            if AVAudioSession.InterruptionOptions(rawValue: i[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume) { player.play() }
         }
         n.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] x in
             if x.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.wants = false; Diary.note("headphones or speaker gone") } // iOS pauses by itself when headphones go.
@@ -212,6 +220,14 @@ public let SIMILAR = "Similar songs"
         if on { start(at) } else { applyLevel(); status() }
     }
     #endif
+    /// An interruption can leave next to nothing loaded, and `play` alone then waits on what's left of the old request.
+    private func reload() {
+        guard let c = current, let i = player.currentItem, (i.asset as? AVURLAsset)?.url.isFileURL == false else { return }
+        let now = player.currentTime(), ahead = i.loadedTimeRanges.map(\.timeRangeValue).first { $0.containsTime(now) }.map { (CMTimeRangeGetEnd($0) - now).seconds } ?? 0
+        let at = exact; guard ahead < 5, at / 1000 + ahead < duration / 1000 - 1 else { return }
+        Diary.note("loading again, \(Int(ahead)) s was loaded")
+        endFade(); upcoming = nil; player.removeAllItems(); let m = media(c); last = m; player.insert(m, after: nil); seek(at); line()
+    }
     private func takeControls() {
         let r = MPRemoteCommandCenter.shared()
         r.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }; r.pauseCommand.addTarget { [weak self] _ in self?.pause("lock screen or headphones"); return .success }
