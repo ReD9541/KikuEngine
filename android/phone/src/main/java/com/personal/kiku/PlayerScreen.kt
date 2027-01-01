@@ -77,7 +77,7 @@ private val timing get() = Playback.sleepAt != null || Playback.sleepAfterSong
             Box(Modifier.onPlaced { end = (it.positionInParent().y + it.size.height).toInt() }) { Controls() }
             Row(Modifier.padding(horizontal = 12.dp)) {
                 DeviceButton { ui.sheet = Sheet("Devices") }; Spacer(Modifier.weight(1f)); IconBtn(Ic.queue, "Queue", size = 26.dp) { ui.cover("Queue") } }
-            if (Store.lyrics && sings) LyricsCard(lines, lyricsColor(now), { ui.slot = it }) { ui.cover("Lyrics") }
+            if (Prefs.lyrics && sings) LyricsCard(lines, lyricsColor(now), { ui.slot = it }) { ui.cover("Lyrics") }
             now.artistId?.let { AboutCard(it, now.main, "About the artist"); MoreCard(now) }
             CreditsCard(now); Spacer(Modifier.height(16.dp))
         }
@@ -128,7 +128,7 @@ private const val DIM = .6f
 
 @Composable fun LyricsScreen() {
     val ui = LocalUi.current; val now = Deck.current ?: return SideEffect { ui.over.clear() }; val bg = lyricsColor(now)
-    val view = androidx.compose.ui.platform.LocalView.current; DisposableEffect(Store.awake) { view.keepScreenOn = Store.awake; onDispose { view.keepScreenOn = false } }
+    val view = androidx.compose.ui.platform.LocalView.current; DisposableEffect(Prefs.awake) { view.keepScreenOn = Prefs.awake; onDispose { view.keepScreenOn = false } }
     Column(Modifier.fillMaxSize().background(bg).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().pullDown { ui.back() }.padding(6.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) { IconBtn(Ic.down, "Close lyrics", Color.White, 27.dp) { ui.back() }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Text(now.name, style = Strong.copy(fontSize = 15.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis); Marked(now.id, Color.White) { Text(now.artist, style = Small, color = Color.White, maxLines = 1) } }; Spacer(Modifier.width(48.dp)) }
@@ -268,13 +268,13 @@ fun moved(put: List<String>, out: List<String>): String? { fun say(l: List<Strin
                 if (one != null) LaunchedEffect(p.id) { if (p.id !in inside) runCatching { inside[p.id] = Api.playlistTracks(p.id).firstOrNull { it.id == one.id }?.entryId } }
                 val on = picks[p.id] ?: (inside[p.id] != null); Line(p.name, tally(p.count), { Cover(p, Modifier.size(54.dp), 160) }, end = { Tick(on) }) { picks[p.id] = !on; names[p.id] = p.name } }
         } } }
-        Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { Pill("Done") { ui.back(); val todo = picks.toMap(); if (todo.isNotEmpty()) ui.run { val put = mutableListOf<String>(); val out = mutableListOf<String>()
-            for ((p, on) in todo) when { p == LIKED.id -> if (on != ui.liked(one!!)) { Likes.set(one, on); (if (on) put else out).add(LIKED.name) }; on && inside[p] == null -> { val had = Api.playlistTracks(p).mapTo(HashSet()) { it.id }; val new = songs.map { it.id }.filter { it !in had }; if (new.isNotEmpty()) { Api.addToPlaylist(p, new); put.add(names.getValue(p)) } }; !on -> inside[p]?.let { Api.removeFromPlaylist(p, it); out.add(names.getValue(p)) } }
-            Likes.changed(); moved(put, out)?.let(ui::say) ?: if (todo.any { it.value }) ui.say("Already in ${todo.filterValues { it }.keys.singleOrNull()?.let(names::getValue) ?: "these playlists"}") else Unit
+        Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { Pill("Done") { ui.back(); val todo = picks.toMap(); if (todo.isNotEmpty()) ui.run { val put = mutableListOf<String>(); val out = mutableListOf<String>(); var twice = false
+            for ((p, on) in todo) when { p == LIKED.id -> if (on != ui.liked(one!!)) { Likes.set(one, on); (if (on) put else out).add(LIKED.name) }; on && inside[p] == null -> { val had = Api.playlistTracks(p, true).mapTo(HashSet()) { it.id }; val new = songs.map { it.id }.filter(had::add); if (new.isNotEmpty()) { Api.addToPlaylist(p, new); put.add(names.getValue(p)) } }; !on -> inside[p]?.let { if (Api.playlistTracks(p, true).count { it.id == one?.id } > 1) twice = true else { Api.removeFromPlaylist(p, it); out.add(names.getValue(p)) } } }
+            Likes.changed(); if (twice) ui.say(TWICE) else moved(put, out)?.let(ui::say) ?: if (todo.any { it.value }) ui.say("Already in ${todo.filterValues { it }.keys.singleOrNull()?.let(names::getValue) ?: "these playlists"}") else Unit
             if (LIKED.name in put) runCatching { Downloads.syncLiked() } } } }
     } }
 
-@Composable fun AddSongsScreen(list: Item) { val ui = LocalUi.current; var text by remember { mutableStateOf("") }; val added = remember { mutableStateListOf<String>() }; LaunchedEffect(Unit) { runCatching { added.addAll(Api.playlistTracks(list.id).map { it.id }) } }; val close = { ui.back(); if (added.isNotEmpty()) Likes.changed() }
+@Composable fun AddSongsScreen(list: Item) { val ui = LocalUi.current; var text by remember { mutableStateOf("") }; val added = remember { mutableStateListOf<String>() }; LaunchedEffect(Unit) { runCatching { added.addAll(Api.playlistTracks(list.id, true).map { it.id }) } }; val close = { ui.back(); if (added.isNotEmpty()) Likes.changed() }
     androidx.activity.compose.BackHandler { close() }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) { TopBar("Add to ${list.name}", Ic.close, "Done", close); SearchBox(text, { text = it }, "Search for songs", Modifier.padding(16.dp, 4.dp), true)
         load("add", text, mine = { it.first == text }) { text to if (text.isBlank()) Api.items("Audio", "DatePlayed", true, 40, filters = "IsPlayed") else { typed(); Api.items("Audio", limit = 60, search = text.trim()) } }.Show(mine = { it.first == text }) { (_, songs) -> LazyColumn { if (songs.isEmpty()) item { Notice(if (text.isBlank()) "Search your library for songs to add." else "Nothing matches “${text.trim()}”.") }
@@ -303,7 +303,7 @@ private fun scopeAdd(ui: Ui, list: Item, s: Item, added: MutableList<String>) = 
         LazyColumn(Modifier.weight(1f), state) {
             item { Column(Modifier.fillMaxWidth().padding(28.dp, 12.dp), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) { Box(Modifier.size(150.dp)) { if (list.imageId == null && rows.isNotEmpty()) Quad(rows.toList()) else Cover(list, Modifier.fillMaxSize(), 400) }; NameLine(name, { name = it }, 24.sp) } }
             items(rows, key = { it.uid }, contentType = { "drag" }) { s -> val k = s.uid; Row(Modifier.dragged(drag, k).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ic.minusCircle, "Remove ${s.name}") { if (rows.count { it.id == s.id } > 1) ui.say("This song is in the playlist more than once, and Jellyfin would remove every copy.") else rows.remove(s) }
+                IconBtn(Ic.minusCircle, "Remove ${s.name}") { if (rows.count { it.id == s.id } > 1) ui.say(TWICE) else rows.remove(s) }
                 Two(s.name, s.artist); Handle(drag, k, s.name, { move(at(k), at(k) - 1) }, { move(at(k), at(k) + 1) }) } }
             item { Spacer(Modifier.height(12.dp)); MenuRow("Delete playlist", Ic.trash, color = L.danger) { asking = true } }
         } }

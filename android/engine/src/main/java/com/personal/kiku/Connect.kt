@@ -55,6 +55,8 @@ object Connect {
     private var toldVolume: Int? = null
     /** When you last moved another device's volume, and what it said (with its id) while you did: that may still be about an earlier step. */
     private var volumeAt = 0L; private var late: Pair<String, Int>? = null; private var turning: Job? = null
+    /** When to send the shared settings again, because the server couldn't be reached. 0 when they were sent. */
+    private var unsent = 0L
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
     /** Only an app that calls [init] is one of the devices that share their settings. */
@@ -70,6 +72,7 @@ object Connect {
         if (!want) { if (socket != null) hang(); if (Store.token == null) { remote = null; others = emptyList() } }
         else if (socket == null && t >= retryAt) dial()
         else if (open && t - lastBeat > 25_000) { lastBeat = t; socket?.send("""{"MessageType":"KeepAlive"}""") }
+        if (want && open && unsent in 1..t) tellSettings(true)
         if (want && visible && t - polledAt >= (if (remote != null || choosing) 2000 else 8000)) look()
     }
 
@@ -89,7 +92,7 @@ object Connect {
     /** Reconnects through the address in use now. */
     fun redial() { hang(); retryAt = 0 }
     /** Forgets the devices of whoever used the app until now. */
-    internal fun reset() { redial(); leave(); others = emptyList(); watchers.clear(); told = null; me = null }
+    internal fun reset() { redial(); leave(); others = emptyList(); watchers.clear(); told = null; me = null; unsent = 0 }
 
     private suspend fun heard(m: JSONObject) {
         val d = m.optJSONObject("Data")
@@ -138,11 +141,13 @@ object Connect {
     private fun settings(me: String?) = "kiku:" + JSONObject().put("do", "settings").put("settings", marks()).apply { if (me != null) put("ask", true).put("me", me) }
     /** Sends the shared settings to your other devices. With [ask] they answer with theirs, to catch up on what changed while this one was away. */
     fun tellSettings(ask: Boolean = false) {
-        if (!joined || Store.token == null) return; tellAll()
-        scope.launch { order.withLock { runCatching {
+        if (!joined || Store.token == null) return; unsent = 0; tellAll(); val who = Store.userId
+        scope.launch { order.withLock { if (who == Store.userId) try {
             val all = Api.sessions(); val text = settings(if (ask) all.find { it.kiku && it.id == Store.deviceId }?.session else null)
-            all.filter { it.kiku && it.open && it.id != Store.deviceId && it.user == Store.userId }.forEach { runCatching { Api.tell(it.session, text) } }
-        } } }
+            all.filter { it.kiku && it.open && it.id != Store.deviceId && it.user == Store.userId }.forEach {
+                // A device that has just left asks for the settings when it is back.
+                try { Api.tell(it.session, text) } catch (e: ApiError) { if (e.code >= 500) throw e } }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { if (who == Store.userId) unsent = now() + 10_000 } } }
     }
     private fun adopt(theirs: JSONObject?, ties: Boolean) {
         theirs ?: return; val new = Shared.newer(Store.marks, theirs.keys().asSequence().associateWith { k -> theirs.optJSONArray(k).let { a -> if (a == null) emptyList() else List(a.length(), a::opt) } }, System.currentTimeMillis(), ties)

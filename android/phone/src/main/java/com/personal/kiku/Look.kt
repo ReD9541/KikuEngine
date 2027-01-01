@@ -55,9 +55,9 @@ private val NIGHT = listOf(
 /** The phone's own dark mode, for Brightness > Auto. */
 var phoneDark by mutableStateOf(false)
 /** A theme in the brightness you chose. */
-fun Look.now(): Look = if (Store.tone == "night" || Store.tone == "auto" && phoneDark) NIGHT.firstOrNull { it.id == id } ?: this else this
+fun Look.now(): Look = if (Prefs.tone == "night" || Prefs.tone == "auto" && phoneDark) NIGHT.firstOrNull { it.id == id } ?: this else this
 /** The look you chose in Settings. Reading it in a page redraws that page when it changes. */
-val L: Look get() = (LOOKS.firstOrNull { it.id == Store.lookId } ?: LOOKS[0]).now()
+val L: Look get() = (LOOKS.firstOrNull { it.id == Prefs.lookId } ?: LOOKS[0]).now()
 
 /** What you press on the player. By day it takes the accent; the dark looks leave it the colour of the words. */
 val Look.knob get() = if (light) accent else text

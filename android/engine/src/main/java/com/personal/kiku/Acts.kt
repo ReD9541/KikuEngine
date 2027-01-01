@@ -51,6 +51,9 @@ fun Shell.tryTo(done: String? = null, block: suspend () -> Unit) { scope.launch 
 /** The message comes as soon as the server has it; the copy for offline can take a while, and is tried again at the next start. */
 fun Shell.like(i: Item) = tryTo { say(Likes.flip(i)); if (i.type == "Audio" && Likes.on(i)) runCatching { Downloads.syncLiked() } }
 
+/** Jellyfin takes out every copy of a song when one is removed, and moves the first. */
+const val TWICE = "This song is in the playlist more than once, and Jellyfin would remove every copy."
+
 /** One line of a menu. [id] lets an app choose a picture for it. */
 class Act(val id: String, val name: String, val on: Boolean = false, val danger: Boolean = false, val run: () -> Unit)
 
@@ -65,7 +68,7 @@ fun Shell.acts(i: Item, list: Item? = null, uid: Long? = null): List<Act> = buil
     if (i.type == "Playlist") add(Act("like", "Add all to Liked Songs") { tryTo { Likes.all(i, ::say) } })
     add(Act("playlist", "Add to playlist") { tryTo { choosePlaylist(Api.tracksOf(i).filter { it.type == "Audio" }) } })
     // Jellyfin takes out every copy of a song when one is removed, so repeats are left alone.
-    if (list != null && i.entryId != null) add(Act("remove", "Remove from this playlist") { tryTo { if (Api.playlistTracks(list.id).count { it.id == i.id } > 1) say("This song is in the playlist more than once, and Jellyfin would remove every copy.") else { Api.removeFromPlaylist(list.id, i.entryId); Likes.changed(); say("Removed from ${list.name}") } } })
+    if (list != null && i.entryId != null) add(Act("remove", "Remove from this playlist") { tryTo { if (Api.playlistTracks(list.id).count { it.id == i.id } > 1) say(TWICE) else { Api.removeFromPlaylist(list.id, i.entryId); Likes.changed(); say("Removed from ${list.name}") } } })
     if (uid != null) { if (Deck.queue.indexOfFirst { it.uid == uid } > Deck.index) add(Act("remove", "Remove from queue") { Deck.queue.indexOfFirst { it.uid == uid }.takeIf { it > Deck.index }?.let(Deck::removeAt) }) }
     else { add(Act("next", "Play next") { tryTo("Playing next") { Deck.enqueue(Api.tracksOf(i).filter { it.type == "Audio" }, true) } }); add(Act("queue", "Add to queue") { tryTo("Added to queue") { Deck.enqueue(Api.tracksOf(i).filter { it.type == "Audio" }, false) } }) }
     if (Host.saves && !genre) { val saved = if (song) i.id in Downloads.songs else i.id in Downloads.lists || Downloads.of(i).isNotEmpty()

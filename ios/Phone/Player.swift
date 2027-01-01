@@ -49,7 +49,7 @@ struct PlayerView: View { private var away: Device? { Connect.shared.remote }; l
                 if two { VStack(spacing: 0) { top(now); Spacer(minLength: 0); song(now, soft, min(460, g.size.height * 0.5)); Spacer(minLength: 0) }.frame(width: g.size.width * 0.5) }
                 ScrollView { VStack(spacing: 0) {
                 if two { Color.clear.frame(height: 44) } else { top(now); song(now, soft, min(ui.wide ? 560 : 420, g.size.height * 0.5)) }
-                if Store.shared.lyrics, !lines.isEmpty { let l = linesOf == now.id ? lines : [], bg = L.lyrics ?? wordsColor(tint); LyricsCard(lines: l, bg: bg) { ui.openLyrics(now, l, bg) }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ui.slot = $0 }.padding(.horizontal, 16).padding(.top, 14) }
+                if Prefs.shared.lyrics, !lines.isEmpty { let l = linesOf == now.id ? lines : [], bg = L.lyrics ?? wordsColor(tint); LyricsCard(lines: l, bg: bg) { ui.openLyrics(now, l, bg) }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ui.slot = $0 }.padding(.horizontal, 16).padding(.top, 14) }
                 if let id = now.artistId { AboutCard(id: id, name: now.main, title: "About the artist"); MoreCard(now: now) }
                 CreditsView(now: now); Color.clear.frame(height: 24)
             }.readable(680).coordinateSpace(.named("player")).background { ScrollTap(moved: { s in let v = s.contentOffset.y + s.adjustedContentInset.top > end - 60 && !two; if v != stuck { Task { withAnimation(.snappy(duration: 0.18)) { stuck = v } } } },
@@ -72,7 +72,7 @@ struct LyricsView: View { let close: () -> Void; let ui = Ui.shared, play = Deck
         Load { part in try await Api.lyrics(now, first: part) } show: { l in if l.isEmpty { Text("Your server has no lyrics for this song.").font(.k(27, .heavy)).padding(.horizontal, 24).padding(.top, 34).frame(maxWidth: .infinity, alignment: .leading) } else { Words(lines: l) } }.id(now.id).frame(maxHeight: .infinity, alignment: .top)
             .overlay(alignment: .bottom) { let bg = L.lyrics ?? wordsColor(tint); LinearGradient(colors: [bg.opacity(0), bg], startPoint: .top, endPoint: .bottom).frame(height: 64).allowsHitTesting(false) }
         LyricsEnd()
-    }.foregroundStyle(.white).background { (L.lyrics ?? wordsColor(tint)).ignoresSafeArea() }.onAppear { UIApplication.shared.isIdleTimerDisabled = Store.shared.awake }.onDisappear { UIApplication.shared.isIdleTimerDisabled = false } } } }
+    }.foregroundStyle(.white).background { (L.lyrics ?? wordsColor(tint)).ignoresSafeArea() }.onAppear { UIApplication.shared.isIdleTimerDisabled = Prefs.shared.awake }.onDisappear { UIApplication.shared.isIdleTimerDisabled = false } } } }
 }
 struct LyricsTop: View { let now: Item; let close: () -> Void
     var body: some View { HStack(spacing: 0) { Btn(icon: "down", label: "Close lyrics", tint: .white, run: close); VStack(spacing: 1) { Text(now.name).font(.k(15, .bold)); Text(now.artist).font(.k(13)).marked(now.id, .white) }.lineLimit(1).frame(maxWidth: .infinity); Color.clear.frame(width: 46, height: 1) }.padding(.horizontal, 6).padding(.vertical, 4) } }
@@ -228,9 +228,9 @@ struct AddToView: View { let songs: [Item]; let ui = Ui.shared; @State private v
     private func tick(_ on: Bool) -> AnyView { AnyView(ZStack { if on { Circle().fill(L.accent); Ic("check", 12).foregroundStyle(L.onAccent) } else { Circle().strokeBorder(L.line, lineWidth: 2) } }.frame(width: 25, height: 25).padding(.trailing, 8).allowsHitTesting(false).accessibilityLabel(on ? "In this playlist" : "")) }
     private func row(_ p: Item) -> some View { let on = picks[p.id] ?? (inside[p.id] != nil); return Line(item: p, sub: tally(p.count), art: 54, menu: false, end: tick(on)) { picks[p.id] = !on; names[p.id] = p.name }.accessibilityAddTraits(on ? .isSelected : []).task { if let one, inside[p.id] == nil { inside[p.id] = try? await Api.tracks(p).first { $0.id == one.id }?.entryId } } }
     private func save() { ui.back(); let todo = picks, inside = inside, names = names; if todo.isEmpty { return }
-        ui.run { var put: [String] = [], out: [String] = []; for (p, on) in todo {
-            if p == LIKED.id { if let one, on != ui.liked(one) { try await MusicUi.shared.set(one, on); if on { put.append(LIKED.name) } else { out.append(LIKED.name) } } } else if on, inside[p] == nil { let had = Set(try await Api.tracks(Item(id: p, name: "", type: "Playlist")).map(\.id)), new = songs.map(\.id).filter { !had.contains($0) }; if !new.isEmpty { try await Api.add(new, to: p); put.append(names[p]!) } } else if !on, let e = inside[p] { try await Api.remove(e, from: p); out.append(names[p]!) } }; ui.version += 1
-            let kept = todo.filter(\.value).keys; if let s = moved(put, out) { ui.say(s) } else if !kept.isEmpty { ui.say("Already in \(kept.count == 1 ? names[kept.first!]! : "these playlists")") }
+        ui.run { var put: [String] = [], out: [String] = [], twice = false; for (p, on) in todo {
+            if p == LIKED.id { if let one, on != ui.liked(one) { try await MusicUi.shared.set(one, on); if on { put.append(LIKED.name) } else { out.append(LIKED.name) } } } else if on, inside[p] == nil { var had = Set(try await Api.tracks(Item(id: p, name: "", type: "Playlist"), every: true).map(\.id)); let new = songs.map(\.id).filter { had.insert($0).inserted }; if !new.isEmpty { try await Api.add(new, to: p); put.append(names[p]!) } } else if !on, let e = inside[p] { if try await Api.tracks(Item(id: p, name: "", type: "Playlist"), every: true).count(where: { $0.id == one?.id }) > 1 { twice = true } else { try await Api.remove(e, from: p); out.append(names[p]!) } } }; ui.version += 1
+            let kept = todo.filter(\.value).keys; if twice { ui.say(TWICE) } else if let s = moved(put, out) { ui.say(s) } else if !kept.isEmpty { ui.say("Already in \(kept.count == 1 ? names[kept.first!]! : "these playlists")") }
             if put.contains(LIKED.name) { try? await Downloads.shared.syncLiked() } } }
     var body: some View { VStack(spacing: 0) {
         TopBar(title: "Add to playlist") { ui.back() }; Pill(text: "New playlist", kind: "solid") { ui.cover("NewPlaylist", nil, songs) }.padding(.vertical, 10); SearchBox(text: $find, hint: "Find a playlist").padding(.horizontal, 16).padding(.vertical, 4)
@@ -244,7 +244,7 @@ struct AddToView: View { let songs: [Item]; let ui = Ui.shared; @State private v
 struct AddSongsView: View { let list: Item; let ui = Ui.shared; @State private var text = ""; @State private var added: Set<String> = []
     private func add(_ s: Item) { guard added.insert(s.id).inserted else { return }; ui.run { do { try await Api.add([s.id], to: list.id); ui.say("Added to \(list.name)") } catch { added.remove(s.id); throw error } } }
     var body: some View { let q = text.trimmingCharacters(in: .whitespaces); VStack(spacing: 0) {
-        TopBar(title: "Add to \(list.name)", icon: "close", label: "Done") { ui.back(); if !added.isEmpty { ui.version += 1 } }; SearchBox(text: $text, hint: "Search for songs", focus: true).padding(.horizontal, 16).padding(.vertical, 4).task { added.formUnion(((try? await Api.tracks(list)) ?? []).map(\.id)) }
+        TopBar(title: "Add to \(list.name)", icon: "close", label: "Done") { ui.back(); if !added.isEmpty { ui.version += 1 } }; SearchBox(text: $text, hint: "Search for songs", focus: true).padding(.horizontal, 16).padding(.vertical, 4).task { added.formUnion(((try? await Api.tracks(list, every: true)) ?? []).map(\.id)) }
         ScrollView { LazyVStack(spacing: 0) { Load(key: q, wait: 0.3, words: q) { _ in q.isEmpty ? try await Api.items("Audio", sort: "DatePlayed", desc: true, limit: 40, filters: "IsPlayed") : try await Api.items("Audio", limit: 60, search: q) } show: { songs in
             if songs.isEmpty { Notice(text: q.isEmpty ? "Search your library for songs to add." : "Nothing matches “\(q)”.") }
             ForEach(songs) { s in let on = added.contains(s.id); Line(item: s, sub: s.artist, menu: false, end: AnyView(Btn(icon: on ? "checkOn" : "addCircle", label: on ? "Added" : "Add \(s.name)", tint: on ? L.accent : nil, size: 24) { add(s) })) { add(s) } }
@@ -270,7 +270,7 @@ struct EditPlaylistView: View { let list: Item; let songs: [Item]; let ui = Ui.s
         ScrollView { VStack(spacing: 0) {
             VStack(spacing: 20) { Group { if list.imageId == nil, !rows.isEmpty { Quad(songs: rows) } else { Cover(item: list) } }.frame(width: 150, height: 150); NameLine(name: $name, size: 24) }.padding(.horizontal, 28).padding(.vertical, 12)
             LazyVStack(spacing: 0) { ForEach(rows, id: \.uid) { s in let k = s.uid; HStack(spacing: 4) {
-                Btn(icon: "minusCircle", label: "Remove \(s.name)") { if rows.count(where: { $0.id == s.id }) > 1 { ui.say("This song is in the playlist more than once, and Jellyfin would remove every copy.") } else { rows.removeAll { $0.uid == k } } }; Two(title: s.name, sub: s.artist)
+                Btn(icon: "minusCircle", label: "Remove \(s.name)") { if rows.count(where: { $0.id == s.id }) > 1 { ui.say(TWICE) } else { rows.removeAll { $0.uid == k } } }; Two(title: s.name, sub: s.artist)
                 Handle(r: drag, key: k, name: s.name, rows: { rows.map { Slot(key: $0.uid, height: 64) } }, swap: swap) }.padding(.horizontal, 6).frame(height: 64).dragged(drag, k) } }
             MenuRow(text: "Delete playlist", icon: "trash", color: L.danger) { asking = true }.padding(.vertical, 12)
         } .reorderRows(drag) }.scrollDismissesKeyboard(.immediately).reorders(drag)

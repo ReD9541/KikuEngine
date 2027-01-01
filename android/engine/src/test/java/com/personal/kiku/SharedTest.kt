@@ -15,6 +15,7 @@ class SharedTest {
         assertEquals(mapOf("home" to Mark(160, 200)), newer("home" to listOf(160, 200L), "level" to listOf(false, 50)))
         assertEquals(emptyMap<String, Mark>(), newer("home" to listOf(160, 100)))
     }
+    @Test fun qualitiesOfOlderVersionsCountToo() = listOf(192, 128).forEach { assertEquals(mapOf("home" to Mark(it, 200)), newer("home" to listOf(it, 200))) }
     @Test fun theDeviceYouControlWinsATie() {
         assertEquals(emptyMap<String, Mark>(), newer("crossfade" to listOf(2, 0)))
         assertEquals(mapOf("crossfade" to Mark(2, 0)), newer("crossfade" to listOf(2, 0), "level" to listOf(true, 100), ties = true))

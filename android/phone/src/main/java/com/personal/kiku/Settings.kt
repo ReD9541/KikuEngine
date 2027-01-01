@@ -85,11 +85,11 @@ private fun leave(ui: Ui) = ui.run { Playback.clear(); Api.logout(); Store.signO
             "Content and display" -> {
                 Opt("Look", L.name) { ui.push("Looks") }
                 val tabs = listOf("Home", "Search", "Library"); fun tab(t: String) = t
-                Opt("Open Kiku on", tab(Store.startTab)) { ui.pick("Open Kiku on", Store.startTab, tabs, ::tab, Store::useStartTab) }
+                Opt("Open Kiku on", tab(Prefs.startTab)) { ui.pick("Open Kiku on", Prefs.startTab, tabs, ::tab, Prefs::useStartTab) }
                 of("explicit", "Turn off to hide songs marked E"); of("asian", Asian.progress?.let { "Checking lyrics, $it%. Keep Kiku open until it's done." })
                 H2("Lyrics", 18.dp, 17.sp)
-                Toggle("Show lyrics on the player", "You can see them under the controls", Store.lyrics, Store::useLyrics)
-                Toggle("Keep the screen on for lyrics", "While the lyrics page is open", Store.awake, Store::useAwake)
+                Toggle("Show lyrics on the player", "You can see them under the controls", Prefs.lyrics, Prefs::useLyrics)
+                Toggle("Keep the screen on for lyrics", "While the lyrics page is open", Prefs.awake, Prefs::useAwake)
             }
             "Privacy and social" -> {
                 of("quiet", "What you play isn't added to your history or play counts, and other devices can't see it")
