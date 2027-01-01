@@ -145,7 +145,7 @@ The log is `~/Library/Logs/KikuEngine.log`, and `./hooks/test.sh` tries it all w
 
 ## When the music stops by itself (Apple)
 
-The engine writes why it started or stopped to `playback.log`, next to the queue: who paused it, calls and other interruptions, waiting for data, a song that failed, and iOS restarting its media player. It has no song names and never leaves the device. From a Mac the iPhone is paired with:
+The engine writes why it started or stopped to `playback.log`, next to the queue: how long a song took to start, who paused it, calls and other interruptions, waiting for data, a song that failed, and iOS restarting its media player. It has no song names and never leaves the device. From a Mac the iPhone is paired with:
 
 ```bash
 xcrun devicectl device copy from --device <name> --domain-type appDataContainer --domain-identifier com.personal.kiku --source "Library/Application Support/playback.log" --destination playback.log

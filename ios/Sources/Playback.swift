@@ -127,6 +127,7 @@ public let SIMILAR = "Similar songs"
     public var duration: Double {
         guard let i = player.currentItem, i.status == .readyToPlay else { return current?.ms ?? 0 }
         if let l = length, l.0 === i { return l.1 }
+        if let ms = current?.ms, ms > 0, let u = (i.asset as? AVURLAsset)?.url, !u.isFileURL, u.pathExtension != "m3u8" { return ms } // iOS only guesses it for these, see `media`.
         let d = i.duration.seconds; guard d.isFinite, d > 0 else { return current?.ms ?? 0 }; length = (i, d * 1000); return d * 1000
     }
     /// Kept, because each time it's asked iOS goes to another process, and screens ask several times a second.
@@ -227,15 +228,16 @@ public let SIMILAR = "Similar songs"
         }
     }
     /// Precise, because a jump inside a FLAC file can otherwise land seconds away from where it was meant to.
+    /// Not for a streamed MP3 and such, which would start about a second later. A jump in one with a variable bitrate can land a little off.
     /// A streamed FLAC comes as HLS: the same audio, only repackaged, and a jump needn't download everything before it.
-    private func media(_ i: Item) -> AVPlayerItem {
+    private func media(_ i: Item, small: Bool = false) -> AVPlayerItem {
         if let f = MainActor.assumeIsolated({ Downloads.shared.local(i) }) { return AVPlayerItem(asset: AVURLAsset(url: f, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])) }
         let head: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": Api.auth]]
-        let set = MainActor.assumeIsolated { Store.shared.rate }, rate = thin > .now && (set == 0 || set > Self.small) ? Self.small : set
+        let set = MainActor.assumeIsolated { Store.shared.rate }, rate = (small || thin > .now || shrunk == i.uid) && (set == 0 || set > Self.small) ? Self.small : set
         if rate > 0 || !Downloads.native.contains(i.container) { return AVPlayerItem(asset: AVURLAsset(url: Api.converted(i.id, rate > 0 ? rate : 320), options: head)) }
         if i.container == "flac" { return AVPlayerItem(asset: AVURLAsset(url: Api.lossless(i.id), options: head)) }
         let mime = ["mp3": "audio/mpeg", "wav": "audio/wav", "aac": "audio/aac", "aiff": "audio/aiff"][i.container] ?? "audio/mp4"
-        return AVPlayerItem(asset: AVURLAsset(url: Api.original(i.id), options: head.merging([AVURLAssetOverrideMIMETypeKey: mime, AVURLAssetPreferPreciseDurationAndTimingKey: true]) { a, _ in a }))
+        return AVPlayerItem(asset: AVURLAsset(url: Api.original(i.id), options: head.merging([AVURLAssetOverrideMIMETypeKey: mime]) { a, _ in a }))
     }
     private var following: Int? { loop == .one ? index : index + 1 < queue.count ? index + 1 : loop == .all && !queue.isEmpty ? 0 : nil }
     private func fresh(_ l: [Item], manual: Bool = false) -> [Item] { l.map { var i = $0; lastUid += 1; i.uid = lastUid; i.manual = manual || i.manual; return i } }
@@ -294,8 +296,10 @@ public let SIMILAR = "Similar songs"
         old.pause(); old.removeAllItems()
     }
     private func endFade() { fading?.cancel(); fading = nil; other.pause(); other.removeAllItems(); lined = 0; fade = 1; applyLevel() }
+    /// When you asked for a song that wasn't loaded yet, until it plays.
+    @ObservationIgnored private var asked: Date?
     private func start(_ at: Double = 0) {
-        guard let c = current else { return }; wants = true; dry = 0; Engine.starting()
+        guard let c = current else { return }; wants = true; dry = 0; asked = nil; Engine.starting()
         #if os(iOS)
         Task.detached { try? AVAudioSession.sharedInstance().setActive(true) } // Can take a while with Bluetooth, and would hold up the screen.
         #endif
@@ -306,7 +310,7 @@ public let SIMILAR = "Similar songs"
         endFade()
         // The next song may already be loaded behind this one: step on to it rather than fetch it again.
         if at == 0, let u = upcoming, upcomingUid == c.uid, u.status == .readyToPlay, player.currentItem?.status == .readyToPlay, player.items().dropFirst().first === u { player.advanceToNextItem(); player.play(); return }
-        upcoming = nil; player.removeAllItems(); let m = media(c); last = m; player.insert(m, after: nil); position = at; aimed = nil; gliding = false
+        asked = .now; upcoming = nil; player.removeAllItems(); let m = media(c); last = m; player.insert(m, after: nil); position = at; aimed = nil; gliding = false
         if at > 0 { player.seek(to: CMTime(seconds: at / 1000, preferredTimescale: 600)) }
         line(); player.play(); began()
     }
@@ -341,9 +345,13 @@ public let SIMILAR = "Similar songs"
             error = "Couldn't play \(i.name). Check the connection to your server."
         }
     }
-    /// Until when songs are streamed small, because one couldn't keep up with the connection.
+    /// The song that couldn't keep up with the connection and goes on small, and when that was. The next one gets the chosen quality again.
+    @ObservationIgnored private var shrunk = 0; @ObservationIgnored private var shrunkAt = Date.distantPast
+    /// Until when every song is streamed small, because it happened twice within ten minutes.
     @ObservationIgnored private var thin = Date.distantPast; @ObservationIgnored private var stalled: Task<Void, Never>?
     private static let small = 192
+    /// Between Wi-Fi and mobile data: what was too much for the one says nothing about the other.
+    func newNetwork() { thin = .distantPast; shrunkAt = .distantPast }
     /// Keeps the app running in the background without sound, for as long as iOS allows or until what comes back is called.
     @MainActor private func stayAwake() -> @MainActor () -> Void {
         #if os(iOS)
@@ -355,25 +363,40 @@ public let SIMILAR = "Similar songs"
         #endif
     }
     /// A song in original quality can be too much for mobile data. In the background iOS puts the app to sleep while it waits, and the music stays off,
-    /// so after a few seconds the same song goes on from a small stream.
+    /// so after a few seconds a small stream of the same song loads on the other player. The original has three more seconds to come through,
+    /// then it makes way: together they only take the connection from each other.
     private func stall() {
         guard buffering, wants else { stalled?.cancel(); stalled = nil; return }
-        guard stalled == nil, let uid = current?.uid else { return }; let p = player
-        Diary.note("waiting for data, \(MainActor.assumeIsolated { Net.shared.metered } ? "mobile" : "Wi-Fi")\(thin > .now ? ", small stream" : "")")
+        guard stalled == nil, let c = current else { return }; let p = player
+        Diary.note("waiting for data, \(how)")
         stalled = Task { @MainActor in
             let rest = stayAwake(); defer { rest() }
-            func waits() -> Bool { !Task.isCancelled && buffering && wants && current?.uid == uid && player === p }
-            // A new stream only helps when the server can be reached. Without a connection the player keeps what it has.
-            // Wi-Fi gets longer: at home it's rather a hard drive waking up.
-            repeat { try? await Task.sleep(for: .seconds(Net.shared.metered ? 6 : 12)); guard waits() else { break } } while await !Api.connect()
-            if Task.isCancelled { return }; stalled = nil
-            guard waits(), thin < .now, Store.shared.rate == 0 || Store.shared.rate > Self.small else { return }
-            Diary.note("going on with a small stream"); thin = .now + 600; start(exact)
+            func waits() -> Bool { !Task.isCancelled && buffering && wants && current?.uid == c.uid && player === p }
+            repeat {
+                // Wi-Fi gets longer: at home it's rather a hard drive waking up.
+                repeat { try? await Task.sleep(for: .seconds(Net.shared.metered ? 4 : 9)); guard waits() else { break } } while await !Api.connect()
+                guard waits(), thin < .now, shrunk != c.uid, Store.shared.rate == 0 || Store.shared.rate > Self.small, Downloads.shared.local(c) == nil else { break }
+                Diary.note("trying a small stream"); let at = exact, item = media(c, small: true)
+                endFade(); other.volume = 0; other.insert(item, after: nil); let jump = jumps, end = Date.now + 3
+                if at > 0 { other.seek(to: CMTime(seconds: at / 1000, preferredTimescale: 600)) { _ in } }
+                while waits(), jump == jumps, .now < end, item.status != .failed, !(item.status == .readyToPlay && (item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull)) { try? await Task.sleep(for: .seconds(0.1)) }
+                guard other.currentItem === item else { continue }
+                guard waits(), jump == jumps, item.status != .failed else { endFade(); continue }
+                if shrunkAt > .now - 600 { thin = .now + 600 }; shrunk = c.uid; shrunkAt = .now; Diary.note("going on with the small stream")
+                stalled = nil; (player, other) = (other, player); endFade(); upcoming = nil; last = item; aimed = nil; gliding = false; applyLevel(); line(); player.play(); info(); return
+            } while waits()
+            if !Task.isCancelled { stalled = nil }
         }
     }
+    /// What plays and over what, for the diary.
+    private var how: String { MainActor.assumeIsolated {
+        let u = (player.currentItem?.asset as? AVURLAsset)?.url, q = u?.query ?? ""
+        return "\(current?.container ?? "-") \(u?.isFileURL == true ? "downloaded" : q.contains("audioBitRate") ? "small" : "original"), \(Net.shared.metered ? "mobile" : "Wi-Fi")"
+    } }
     private func status() {
         let was = playing
         playing = player.timeControlStatus == .playing; buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate; stall()
+        if playing, let t = asked { asked = nil; Diary.note(String(format: "started after %.1f s, ", Date.now.timeIntervalSince(t)) + how) }
         if playing != was { Diary.note(playing ? "playing" : buffering ? "not playing, waiting" : "not playing, wanted \(wants)") }
         if player.currentItem?.status == .failed { failed() }
         if playing { Task { @MainActor in Connect.shared.playingHere() } }
@@ -443,7 +466,7 @@ public let SIMILAR = "Similar songs"
     }
     /// After the last song ended, play goes on to anything added since, or plays that song again.
     public func resume() { if player.currentItem == nil { if dry != 0, dry == current?.uid, index + 1 < queue.count { next() } else { start(position) } } else { Engine.starting(); wants = true; player.play() } }
-    public func pause(_ by: String = "Kiku") { Diary.note("paused by \(by)"); wants = false; player.pause(); if fade < 1 { endFade() } }
+    public func pause(_ by: String = "Kiku") { Diary.note("paused by \(by)"); wants = false; asked = nil; player.pause(); if fade < 1 { endFade() } }
     public func toggle(_ by: String = "Kiku") { playing || buffering ? pause(by) : resume() }
     public func next() { guard !queue.isEmpty else { return }; if index + 1 < queue.count { index += 1 } else if loop == .all { index = 0 } else { return }; start() }
     public func prev() { if position > 4000 || index == 0 { seek(0) } else { index -= 1; start() } }
