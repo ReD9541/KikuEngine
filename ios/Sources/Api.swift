@@ -177,7 +177,7 @@ public struct ApiError: LocalizedError { public let code: Int; public var text =
 @MainActor public final class Net {
     public static let shared = Net(); public var metered = false; private let watch = NWPathMonitor(); private var job: Task<Void, Never>?
     public func start() { watch.pathUpdateHandler = { p in Task { @MainActor in
-        let old = Store.shared.rate; self.metered = p.isExpensive
+        let old = Store.shared.rate; if self.metered != p.isExpensive { Playback.shared.newNetwork() }; self.metered = p.isExpensive
         // Moving between Wi-Fi and mobile data can change the quality to stream at, even when the address stays the same.
         if Store.shared.rate != old { Playback.shared.refresh() }; guard p.status == .satisfied else { return }
         self.job?.cancel(); self.job = Task { try? await Task.sleep(for: .seconds(1.5)); if !Task.isCancelled, Store.shared.token != nil, await Api.connect() { Downloads.shared.resume(); await Kept.refresh() } }
