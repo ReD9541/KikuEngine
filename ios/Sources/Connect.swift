@@ -82,7 +82,7 @@ public struct Device: Identifiable, Equatable {
         switch m["MessageType"] as? String {
         case "ForceKeepAlive": beat()
         case "Playstate": switch d["Command"] as? String {
-            case "PlayPause": play.toggle(); case "Pause", "Stop": play.pause(); case "Unpause": play.resume(); case "NextTrack": play.next(); case "PreviousTrack": play.prev()
+            case "PlayPause": play.toggle("another device"); case "Pause", "Stop": play.pause("another device"); case "Unpause": play.resume(); case "NextTrack": play.next(); case "PreviousTrack": play.prev()
             case "Seek": play.seek((d["SeekPositionTicks"] as? Double ?? 0) / 10_000); default: break }
         case "Play":
             let who = Store.shared.userId, list = try await Api.byIds(d["ItemIds"] as? [String] ?? []).filter { $0.type == "Audio" }
@@ -109,7 +109,7 @@ public struct Device: Identifiable, Equatable {
             if who != Store.shared.userId { return }
             play.take(list.map(\.1), at: list.firstIndex { $0.0 >= from } ?? 0, ms: o["ms"] as? Double ?? 0, from: o["from"] as? String ?? "", mixed: o["shuffle"] as? Bool ?? false, go: o["go"] as? Bool ?? true, loop: Self.loop(o["loop"]))
         case "add": let l = try await Api.byIds(o["ids"] as? [String] ?? []); if who == Store.shared.userId { play.enqueue(l, next: o["next"] as? Bool ?? false) }
-        case "pause": play.pause(); case "resume": play.resume(); case "next": play.next(); case "prev": play.prev(); case "seek": play.seek(o["ms"] as? Double ?? 0)
+        case "pause": play.pause("another device"); case "resume": play.resume(); case "next": play.next(); case "prev": play.prev(); case "seek": play.seek(o["ms"] as? Double ?? 0)
         case "jump": if let n = at("uid") { play.jump(n) }
         case "remove": if let u = o["uid"] as? Int { play.remove(uid: u) }
         case "move": if let a = o["uid"] as? Int, let b = o["to"] as? Int { play.swap(a, b) }
@@ -240,7 +240,7 @@ public struct Device: Identifiable, Equatable {
         if !play.active, was == nil, d.item != nil, d.playing { return follow(d) }
         guard let song else { error = "Play a song first, then choose \(d.name)."; return }
         let list = deck.queue.isEmpty ? [song] : deck.queue, n = deck.index, ms = deck.position, go = deck.playing || deck.buffering, loop = deck.loop, mixed = deck.shuffle, from = deck.source
-        moving = true; if let was { halt(was) } else { play.pause() }
+        moving = true; if let was { halt(was) } else { play.pause("moving to another device") }
         play(d, list, at: n, ms: ms, from: from, shuffle: mixed, go: go, loop: loop)
         Task {
             var ok = false; let end = Date.now + 9

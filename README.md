@@ -143,6 +143,14 @@ The log is `~/Library/Logs/KikuEngine.log`, and `./hooks/test.sh` tries it all w
 
 **Why the folder next to the apps, and not a package:** it works offline, with one copy of the code and nothing to publish first, and the tag check gives what a package version would. An app can take a fixed version from GitHub instead: on Android replace `includeBuild` with a repository that has the engine and add the version to `com.personal.kiku:engine`; in Xcode replace the local package with the GitHub address and a version. The `v1.2.3` tags are what Swift packages expect.
 
+## When the music stops by itself (Apple)
+
+The engine writes why it started or stopped to `playback.log`, next to the queue: who paused it, calls and other interruptions, waiting for data, a song that failed, and iOS restarting its media player. It has no song names and never leaves the device. From a Mac the iPhone is paired with:
+
+```bash
+xcrun devicectl device copy from --device <name> --domain-type appDataContainer --domain-identifier com.personal.kiku --source "Library/Application Support/playback.log" --destination playback.log
+```
+
 ## Keep these as they are
 
 Installed apps find their sign-in, settings, queue and downloads by them:

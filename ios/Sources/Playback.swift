@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import os
 import SwiftUI
 
 /// Long lists are written here, one after the other, so saving never holds up the screen.
@@ -14,9 +15,13 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
     public struct Whole: Codable { public var item: Item; public var ids: [String] }
     private struct Saved: Codable { var songs: [String: Item]; var waiting: [Item]; var lists: [String: Whole]? }
     public nonisolated static var dir: URL {
-        var u = Engine.home.appending(path: "music"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
-        var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v); return u
+        let u = Engine.home.appending(path: "music")
+        // Made once for each person: every cover asks for it, and going to the disk each time made lists stutter.
+        made.withLock { if $0 == u { return }; var f = u; var v = URLResourceValues(); v.isExcludedFromBackup = true
+            do { try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true); try f.setResourceValues(v); $0 = u } catch {} }
+        return u
     }
+    private nonisolated static let made = OSAllocatedUnfairLock<URL?>(initialState: nil)
     private var index: URL { Self.dir.appending(path: "index.json") }
     /// Whether someone has songs saved here to play without a connection, in an app with several people.
     public nonisolated static func saved(by id: String) -> Bool { Engine.folder.map { FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: $0).appending(path: id).appending(path: "music/index.json").path) } ?? false }
@@ -98,6 +103,18 @@ private let disk = DispatchQueue(label: "kiku.disk", qos: .utility)
     }
 }
 
+/// Why the music stopped or started, in `playback.log` next to the queue. Only on this device, without song names.
+enum Diary {
+    static func note(_ what: String) {
+        let f = Engine.home.appending(path: "playback.log"), line = Date.now.formatted(.iso8601) + " " + what + "\n"
+        disk.async {
+            guard let h = try? FileHandle(forWritingTo: f) else { try? Data(line.utf8).write(to: f); return }
+            defer { try? h.close() }
+            if let end = try? h.seekToEnd(), end > 200_000, let d = try? Data(contentsOf: f) { try? (Data(d.suffix(100_000)) + Data(line.utf8)).write(to: f, options: .atomic) } else { try? h.write(contentsOf: Data(line.utf8)) }
+        }
+    }
+}
+
 public let SIMILAR = "Similar songs"
 @Observable public final class Playback {
     public static let shared = Playback()
@@ -107,7 +124,13 @@ public let SIMILAR = "Similar songs"
     public var sleepAt: Date?
     public var sleepAfterSong = false { didSet { line() } }
     public var current: Item? { queue.indices.contains(index) ? queue[index] : nil }
-    public var duration: Double { let d = player.currentItem?.duration.seconds ?? 0; return d.isFinite && d > 0 ? d * 1000 : current?.ms ?? 0 }
+    public var duration: Double {
+        guard let i = player.currentItem, i.status == .readyToPlay else { return current?.ms ?? 0 }
+        if let l = length, l.0 === i { return l.1 }
+        let d = i.duration.seconds; guard d.isFinite, d > 0 else { return current?.ms ?? 0 }; length = (i, d * 1000); return d * 1000
+    }
+    /// Kept, because each time it's asked iOS goes to another process, and screens ask several times a second.
+    @ObservationIgnored private var length: (AVPlayerItem, Double)?
     /// The headphones or speaker this phone plays through, by the name its owner gave it. Nothing for the phone's own speaker.
     public struct Output: Equatable { public let name: String, icon: String }
     public var output: Output?
@@ -138,9 +161,13 @@ public let SIMILAR = "Similar songs"
     @ObservationIgnored private var unshuffled: [Item] = []; @ObservationIgnored private var reported: String?; @ObservationIgnored private var watchers: [NSKeyValueObservation] = []; @ObservationIgnored private var sleeper: Task<Void, Never>?; @ObservationIgnored private var art: (String, MPMediaItemArtwork)?; @ObservationIgnored private var ticks = 0
     private struct Saved: Codable { var queue: [Item]; var index: Int; var ms: Double; var source: String }
     private static var file: URL { Engine.home.appending(path: "queue.json") }
+    /// Only how far the song is. It changes all the time, and the whole queue is a lot to write for that.
+    private struct Place: Codable { var id: String; var ms: Double }
+    private static var placeFile: URL { Engine.home.appending(path: "place.json") }
 
-    private init() {
+    private func watch() {
         // Both are watched, but only the one in front counts: the other just finishes the old song or waits with the next one.
+        watchers = []
         for p in [player, other] {
             watchers += [p.observe(\.timeControlStatus) { [weak self] p, _ in DispatchQueue.main.async { if let self, p === self.player { self.status() } } },
                          p.observe(\.currentItem) { [weak self] p, _ in DispatchQueue.main.async { if let self, p === self.player { self.moved() } } }]
@@ -148,46 +175,63 @@ public let SIMILAR = "Similar songs"
                 guard let self, p === player, t.seconds.isFinite, player.currentItem != nil else { return }
                 if aimed == nil { gliding = abs(t.seconds * 1000 - position) < 1500; position = t.seconds * 1000 }; ticks += 1; overlap()
                 if retried != 0, retried == current?.uid, position > retriedAt + 10_000 { retried = 0 }
-                if playing, ticks % 20 == 0 { save() }
+                if playing, ticks % 20 == 0 { report(); savePlace() }
             }
         }
+    }
+    private init() {
+        watch()
         let n = NotificationCenter.default
         n.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] x in self?.ended(x.object as? AVPlayerItem) }
         n.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] x in if let i = x.object as? AVPlayerItem, i !== self?.other.currentItem { self?.failed() } }
         #if os(iOS)
         if Engine.controls { try? AVAudioSession.sharedInstance().setCategory(.playback) }
         n.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] x in
+            Diary.note("interruption \(x.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue ? "over, resume \(x.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)" : "began, reason \(x.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 0)")")
             guard let i = x.userInfo, i[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue, AVAudioSession.InterruptionOptions(rawValue: i[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume) else { return }
             // Only if it was the interruption that stopped the music, not you.
             if let self, wants, player.currentItem != nil { player.play() }
         }
         n.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] x in
-            if x.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.wants = false } // iOS pauses by itself when headphones go.
+            if x.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.wants = false; Diary.note("headphones or speaker gone") } // iOS pauses by itself when headphones go.
             self?.findOutput()
         }
+        n.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in self?.revive() }
         findOutput()
         #endif
         if Engine.controls { takeControls() }
         restore()
     }
+    #if os(iOS)
+    /// The part of iOS that plays sound crashed and came back. Players from before it are dead for good, so new ones carry on.
+    private func revive() {
+        Diary.note("iOS restarted its media player, wanted \(wants)")
+        let on = wants, at = position; fading?.cancel(); fading = nil; stalled?.cancel(); stalled = nil; fade = 1; lined = 0; upcoming = nil; last = nil; aimed = nil
+        player = AVQueuePlayer(); other = AVQueuePlayer(); watch(); if Engine.controls { try? AVAudioSession.sharedInstance().setCategory(.playback) }
+        if on { start(at) } else { applyLevel(); status() }
+    }
+    #endif
     private func takeControls() {
         let r = MPRemoteCommandCenter.shared()
-        r.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }; r.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
-        r.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
+        r.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }; r.pauseCommand.addTarget { [weak self] _ in self?.pause("lock screen or headphones"); return .success }
+        r.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle("lock screen or headphones"); return .success }
         r.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }; r.previousTrackCommand.addTarget { [weak self] _ in self?.prev(); return .success }
         r.changePlaybackPositionCommand.addTarget { [weak self] e in self?.seek((e as! MPChangePlaybackPositionCommandEvent).positionTime * 1000); return .success }
     }
     /// Puts back what was on when the app last closed.
     public func restore() {
         guard queue.isEmpty else { return }
-        if let d = try? Data(contentsOf: Self.file), let s = try? JSONDecoder().decode(Saved.self, from: d), s.queue.indices.contains(s.index) { queue = fresh(s.queue); unshuffled = queue; index = s.index; position = s.ms; source = s.source }
+        if let d = try? Data(contentsOf: Self.file), let s = try? JSONDecoder().decode(Saved.self, from: d), s.queue.indices.contains(s.index) {
+            queue = fresh(s.queue); unshuffled = queue; index = s.index; position = s.ms; source = s.source
+            if let d = try? Data(contentsOf: Self.placeFile), let p = try? JSONDecoder().decode(Place.self, from: d), p.id == queue[index].id { position = p.ms }
+        }
     }
     /// Precise, because a jump inside a FLAC file can otherwise land seconds away from where it was meant to.
     /// A streamed FLAC comes as HLS: the same audio, only repackaged, and a jump needn't download everything before it.
     private func media(_ i: Item) -> AVPlayerItem {
         if let f = MainActor.assumeIsolated({ Downloads.shared.local(i) }) { return AVPlayerItem(asset: AVURLAsset(url: f, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])) }
         let head: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": Api.auth]]
-        let rate = MainActor.assumeIsolated { Store.shared.rate }
+        let set = MainActor.assumeIsolated { Store.shared.rate }, rate = thin > .now && (set == 0 || set > Self.small) ? Self.small : set
         if rate > 0 || !Downloads.native.contains(i.container) { return AVPlayerItem(asset: AVURLAsset(url: Api.converted(i.id, rate > 0 ? rate : 320), options: head)) }
         if i.container == "flac" { return AVPlayerItem(asset: AVURLAsset(url: Api.lossless(i.id), options: head)) }
         let mime = ["mp3": "audio/mpeg", "wav": "audio/wav", "aac": "audio/aac", "aiff": "audio/aiff"][i.container] ?? "audio/mp4"
@@ -197,7 +241,8 @@ public let SIMILAR = "Similar songs"
     private func fresh(_ l: [Item], manual: Bool = false) -> [Item] { l.map { var i = $0; lastUid += 1; i.uid = lastUid; i.manual = manual || i.manual; return i } }
     /// Puts the right song behind the current one after anything about the order changes.
     private func line() {
-        let n = sleepAfterSong || player.currentItem == nil ? nil : following
+        // A song that is going to be faded into loads on the other player. Here as well, it would be downloaded twice.
+        let n = sleepAfterSong || player.currentItem == nil ? nil : following.flatMap { fades(into: $0) ? nil : $0 }
         if let n, upcoming != nil, queue[n].uid == upcomingUid { return }
         if let u = upcoming { player.remove(u); upcoming = nil }
         guard let n else { return }
@@ -209,19 +254,24 @@ public let SIMILAR = "Similar songs"
         if let u = upcoming { player.remove(u); upcoming = nil }
         if !playing, !buffering { player.removeAllItems() } else { line() }
     }
+    private func fades(into n: Int) -> Bool {
+        let x = Double(Store.shared.crossfade); guard x > 0, duration / 1000 >= x * 3, !sleepAfterSong, loop != .one, let now = current else { return false }
+        return !(Store.shared.gapless && now.albumId != nil && now.albumId == queue[n].albumId)
+    }
+    /// The whole song has arrived, so the next one can have the connection.
+    private func whole(_ total: Double) -> Bool { player.currentItem?.loadedTimeRanges.contains { CMTimeRangeGetEnd($0.timeRangeValue).seconds > total - 1 } ?? false }
     private func overlap() {
         let x = Double(Store.shared.crossfade), total = duration / 1000; guard x > 0, total >= x * 3, fade >= 1, let now = current else { return }
         /// The song to fade into, if that is still what should happen. Asked again when the moment comes, since the queue may have changed.
         func next() -> Int? {
-            guard playing, !sleepAfterSong, loop != .one, current?.uid == now.uid, let n = following else { return nil }
-            return Store.shared.gapless && now.albumId != nil && now.albumId == queue[n].albumId ? nil : n
+            guard playing, current?.uid == now.uid, let n = following, fades(into: n) else { return nil }; return n
         }
         func left() -> Double { total - player.currentTime().seconds }
-        guard Fade.prepares(left: left(), over: x), let n = next(), lined != queue[n].uid else { return }
+        guard Fade.prepares(left: left(), over: x) || left() > 1 && whole(total), let n = next(), lined != queue[n].uid else { return }
         endFade(); let uid = queue[n].uid, item = media(queue[n]); lined = uid; other.volume = 0; other.insert(item, after: nil)
         fading = Task { @MainActor in
             // If the next song isn't ready in time it starts a little later, with a shorter fade, or simply follows the old one.
-            while !(Fade.starts(left: left(), over: x) && item.status == .readyToPlay && (item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull)) {
+            while !(playing && Fade.starts(left: left(), over: x) && item.status == .readyToPlay && (item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull)) {
                 guard item.status != .failed, left() > 0.5 else { return }
                 try? await Task.sleep(for: .seconds(min(0.5, max(0.03, left() - x)))); if Task.isCancelled { return }
             }
@@ -249,6 +299,10 @@ public let SIMILAR = "Similar songs"
         #if os(iOS)
         Task.detached { try? AVAudioSession.sharedInstance().setActive(true) } // Can take a while with Bluetooth, and would hold up the screen.
         #endif
+        // The next song may already be loaded on the other player: go straight to it.
+        if at == 0, lined == c.uid, let i = other.currentItem, i.status == .readyToPlay {
+            (player, other) = (other, player); endFade(); upcoming = nil; last = i; position = 0; aimed = nil; gliding = false; applyLevel(); line(); player.play(); return began()
+        }
         endFade()
         // The next song may already be loaded behind this one: step on to it rather than fetch it again.
         if at == 0, let u = upcoming, upcomingUid == c.uid, u.status == .readyToPlay, player.currentItem?.status == .readyToPlay, player.items().dropFirst().first === u { player.advanceToNextItem(); player.play(); return }
@@ -266,19 +320,61 @@ public let SIMILAR = "Similar songs"
     }
     private func ended(_ i: AVPlayerItem?) {
         if let i, let last, i !== last { return } // The next song is already on.
-        if sleepAfterSong { pause(); if let r = reported { reported = nil; send("/Stopped", r, 0, [:]) }; begun = 0; let n = following ?? index; player.removeAllItems(); upcoming = nil; index = n; position = 0; sleep(nil); save(); info() } else if following == nil { dry = current?.uid ?? 0; begun = 0; player.pause(); player.removeAllItems(); position = 0; save() }
+        if sleepAfterSong { pause("the sleep timer"); if let r = reported { reported = nil; send("/Stopped", r, 0, [:]) }; begun = 0; let n = following ?? index; player.removeAllItems(); upcoming = nil; index = n; position = 0; sleep(nil); save(); info() } else if let n = following { if player.items().count < 2, fade >= 1 { if queue[n].uid == begun { begun = 0 }; index = n; start() } } // The fade never came, so it simply follows.
+        else { dry = current?.uid ?? 0; begun = 0; player.pause(); player.removeAllItems(); position = 0; save() }
     }
-    /// One more try each time a song gets stuck, in case the phone has just moved between the home and away addresses.
+    /// Tries a stuck song again once, in case the phone has just moved between the home and away addresses.
     private func failed() {
-        guard let i = current, saving != i.uid else { return }; let at = position; saving = i.uid
+        guard let i = current, saving != i.uid else { return }; let at = position, p = player; saving = i.uid
+        Diary.note("song failed: \((player.currentItem?.error as NSError?).map { "\($0.domain) \($0.code)" } ?? "no reason given")")
         Task { @MainActor in defer { if saving == i.uid { saving = 0 } }
-            if retried != i.uid { retried = i.uid; retriedAt = at; if await Api.connect(), current?.uid == i.uid { return start(at) } }
+            if retried != i.uid { retried = i.uid; retriedAt = at; let rest = stayAwake(); defer { rest() }
+                // A tunnel or a change of network takes a while, so it isn't given up at once.
+                let end = Date.now + 30
+                repeat {
+                    let ok = await Api.connect(); if p !== player || current?.uid != i.uid || !wants { return }; if ok { return start(at) }
+                    try? await Task.sleep(for: .seconds(3))
+                } while .now < end && wants && p === player && current?.uid == i.uid
+            }
+            guard p === player else { return }; Diary.note("gave up on the song")
             if current?.uid == i.uid { player.pause(); upcoming = nil; player.removeAllItems(); position = at } // Play then starts this song afresh.
             error = "Couldn't play \(i.name). Check the connection to your server."
         }
     }
+    /// Until when songs are streamed small, because one couldn't keep up with the connection.
+    @ObservationIgnored private var thin = Date.distantPast; @ObservationIgnored private var stalled: Task<Void, Never>?
+    private static let small = 192
+    /// Keeps the app running in the background without sound, for as long as iOS allows or until what comes back is called.
+    @MainActor private func stayAwake() -> @MainActor () -> Void {
+        #if os(iOS)
+        var id = UIBackgroundTaskIdentifier.invalid
+        func rest() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+        id = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated { rest() } }; return rest
+        #else
+        return {}
+        #endif
+    }
+    /// A song in original quality can be too much for mobile data. In the background iOS puts the app to sleep while it waits, and the music stays off,
+    /// so after a few seconds the same song goes on from a small stream.
+    private func stall() {
+        guard buffering, wants else { stalled?.cancel(); stalled = nil; return }
+        guard stalled == nil, let uid = current?.uid else { return }; let p = player
+        Diary.note("waiting for data, \(MainActor.assumeIsolated { Net.shared.metered } ? "mobile" : "Wi-Fi")\(thin > .now ? ", small stream" : "")")
+        stalled = Task { @MainActor in
+            let rest = stayAwake(); defer { rest() }
+            func waits() -> Bool { !Task.isCancelled && buffering && wants && current?.uid == uid && player === p }
+            // A new stream only helps when the server can be reached. Without a connection the player keeps what it has.
+            // Wi-Fi gets longer: at home it's rather a hard drive waking up.
+            repeat { try? await Task.sleep(for: .seconds(Net.shared.metered ? 6 : 12)); guard waits() else { break } } while await !Api.connect()
+            if Task.isCancelled { return }; stalled = nil
+            guard waits(), thin < .now, Store.shared.rate == 0 || Store.shared.rate > Self.small else { return }
+            Diary.note("going on with a small stream"); thin = .now + 600; start(exact)
+        }
+    }
     private func status() {
-        playing = player.timeControlStatus == .playing; buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        let was = playing
+        playing = player.timeControlStatus == .playing; buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate; stall()
+        if playing != was { Diary.note(playing ? "playing" : buffering ? "not playing, waiting" : "not playing, wanted \(wants)") }
         if player.currentItem?.status == .failed { failed() }
         if playing { Task { @MainActor in Connect.shared.playingHere() } }
         // Said twice when paused: the server's own progress timer can overwrite the first one with "still playing".
@@ -347,12 +443,12 @@ public let SIMILAR = "Similar songs"
     }
     /// After the last song ended, play goes on to anything added since, or plays that song again.
     public func resume() { if player.currentItem == nil { if dry != 0, dry == current?.uid, index + 1 < queue.count { next() } else { start(position) } } else { Engine.starting(); wants = true; player.play() } }
-    public func pause() { wants = false; player.pause(); if fade < 1 { endFade() } }
-    public func toggle() { playing || buffering ? pause() : resume() }
+    public func pause(_ by: String = "Kiku") { Diary.note("paused by \(by)"); wants = false; player.pause(); if fade < 1 { endFade() } }
+    public func toggle(_ by: String = "Kiku") { playing || buffering ? pause(by) : resume() }
     public func next() { guard !queue.isEmpty else { return }; if index + 1 < queue.count { index += 1 } else if loop == .all { index = 0 } else { return }; start() }
     public func prev() { if position > 4000 || index == 0 { seek(0) } else { index -= 1; start() } }
     public func jump(_ n: Int) { guard queue.indices.contains(n) else { return }; index = n; start() }
-    public func seek(_ ms: Double) { endFade(); position = ms; aimed = ms; gliding = false; jumps += 1; let mine = jumps; report(); player.seek(to: CMTime(seconds: ms / 1000, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in DispatchQueue.main.async { guard let self else { return }; if mine == self.jumps { self.aimed = nil }; self.info() } } }
+    public func seek(_ ms: Double) { if fade < 1 { endFade() }; position = ms; aimed = ms; gliding = false; jumps += 1; let mine = jumps; report(); player.seek(to: CMTime(seconds: ms / 1000, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in DispatchQueue.main.async { guard let self else { return }; if mine == self.jumps { self.aimed = nil }; self.info() } } }
     public func cycleLoop() { loop = loop == .off ? .all : loop == .all ? .one : .off }
     private func ahead(_ list: [Item]) { if list.map(\.uid) == queue.dropFirst(index + 1).map(\.uid) { return }; queue = queue.prefix(index + 1) + list; line(); save() }
     public func toggleShuffle() {
@@ -388,7 +484,8 @@ public let SIMILAR = "Similar songs"
     }
     public func liked(_ id: String, _ on: Bool) { for n in queue.indices where queue[n].id == id { queue[n].liked = on }; save() }
     /// Minutes until the music stops; 0 means at the end of this song, nil turns it off.
-    public func sleep(_ m: Int?) { sleeper?.cancel(); sleepAt = nil; sleepAfterSong = m == 0; if let m, m > 0 { sleepAt = .now + Double(m * 60); sleeper = Task { @MainActor in try? await Task.sleep(for: .seconds(m * 60)); if !Task.isCancelled { pause(); sleepAt = nil } } }; grow() }
+    public func sleep(_ m: Int?) { sleeper?.cancel(); sleepAt = nil; sleepAfterSong = m == 0; if let m, m > 0 { sleepAt = .now + Double(m * 60); sleeper = Task { @MainActor in try? await Task.sleep(for: .seconds(m * 60)); if !Task.isCancelled { pause("the sleep timer"); sleepAt = nil } } }; grow() }
     public func clear() { wants = false; endFade(); player.removeAllItems(); upcoming = nil; queue = []; unshuffled = []; index = 0; reported = nil; sleep(nil); info(); let f = Self.file; disk.async { try? FileManager.default.removeItem(at: f) } }
-    private func save() { report(); let from = max(0, index - 100); let s = Saved(queue: Array(queue.dropFirst(from).prefix(500)), index: index - from, ms: position, source: source), f = Self.file; disk.async { try? JSONEncoder().encode(s).write(to: f, options: .atomic) } }
+    private func savePlace() { guard let c = current else { return }; let p = Place(id: c.id, ms: position), f = Self.placeFile; disk.async { try? JSONEncoder().encode(p).write(to: f, options: .atomic) } }
+    private func save() { report(); savePlace(); let from = max(0, index - 100); let s = Saved(queue: Array(queue.dropFirst(from).prefix(500)), index: index - from, ms: position, source: source), f = Self.file; disk.async { try? JSONEncoder().encode(s).write(to: f, options: .atomic) } }
 }
