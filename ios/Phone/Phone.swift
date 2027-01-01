@@ -16,7 +16,7 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
     var wide = PAD; @ObservationIgnored private var noted = 0
     /// Where the lyrics card is on the player, and a picture of the lyrics page to open out of it.
     @ObservationIgnored var slot = CGRect.zero; @ObservationIgnored var still: UIImage?
-    /// How far down the front page has been pulled, and which one. It follows the finger, then closes or goes back up.
+    /// How far down the front page has been pulled, and which one. It follows the finger, then goes back up, or closes from right there.
     var pull = 0.0; @ObservationIgnored var pulled: UUID?
     /// Goes up whenever playlists or likes change, so lists reload.
     var version: Int { get { music.version } set { music.version = newValue } }
@@ -28,9 +28,9 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
     func reset() { paths = [:]; over = []; sheet = nil; music.forget(); missed = false; libKind = ""; tab = "Home" }
     func go(_ t: String) { close(); if tab == t { path = [] } else { tab = t } }
     func library(_ kind: String) { libKind = kind; tab = "Library"; path = [] }
-    func close() { withAnimation(.snappy(duration: 0.3)) { over = []; pull = 0 } }
+    func close() { withAnimation(.snappy(duration: 0.3)) { over = [] } }
     func push(_ kind: String, _ item: Item? = nil) { close(); if path.last?.kind != kind || path.last?.item?.id != item?.id { path.append(Page(kind: kind, item: item)) } }
-    func back() { if !over.isEmpty { withAnimation(.snappy(duration: 0.3)) { _ = over.removeLast(); pull = 0 } } else if !path.isEmpty { path.removeLast() } }
+    func back() { if !over.isEmpty { withAnimation(.snappy(duration: 0.3)) { _ = over.removeLast() } } else if !path.isEmpty { path.removeLast() } }
     func cover(_ kind: String, _ item: Item? = nil, _ songs: [Item] = []) { withAnimation(.snappy(duration: 0.3)) { over.append(Over(kind: kind, item: item, songs: songs)) } }
     let name = "Kiku"
     /// A page the engine asks for.
@@ -87,13 +87,13 @@ struct Main: View {
                 VStack { Spacer(); Dock().onGeometryChange(for: Double.self) { $0.size.height } action: { ui.dock = $0 } }.ignoresSafeArea(.keyboard)
             } }.accessibilityHidden(!ui.over.isEmpty)
             ForEach(Array(ui.over.enumerated()), id: \.element.id) { n, o in
-                if o.kind == "Queue" { Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { ui.back() }.transition(.opacity).zIndex(Double(n + 1)).accessibilityElement().accessibilityLabel("Close queue").accessibilityAddTraits(.isButton).accessibilityAction { ui.back() } }
+                if o.kind == "Queue" { Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { ui.back() }.transition(.opacity).zIndex(Double(n) + 0.5).accessibilityElement().accessibilityLabel("Close queue").accessibilityAddTraits(.isButton).accessibilityAction { ui.back() } }
                 Group { switch o.kind {
                 case "Player": PlayerView(); case "Lyrics": LyricsOver(id: o.id); case "About": AboutView(who: o.item!); case "Queue": QueueView(); case "NewPlaylist": NewPlaylistView(songs: o.songs); case "AddTo": AddToView(songs: o.songs)
                 case "Edit": EditPlaylistView(list: o.item!, songs: o.songs); default: AddSongsView(list: o.item!)
                 } }.readable(["Player", "Lyrics", "About", "NewPlaylist"].contains(o.kind) ? .infinity : 680).frame(maxWidth: .infinity, maxHeight: .infinity).background { if o.kind != "Lyrics", o.kind != "Queue" { L.bg.ignoresSafeArea() } }
                     .geometryGroup() // Without it, anything that loads while the page slides up is drawn where the page will end up, not where it is.
-                    .modifier(Pulled(id: o.id)).transition(.move(edge: .bottom)).zIndex(Double(n + 1)).accessibilityHidden(n + 1 < ui.over.count)
+                    .modifier(Pulled(id: o.id)).transition(.rise).zIndex(Double(n + 1)).accessibilityHidden(n + 1 < ui.over.count)
             }
             if let s = ui.sheet { BottomSheet(sheet: s).id(s.id).zIndex(50) }
             // Right above the bar at the bottom, whose first 24 points are see-through, or at the very bottom of a page that covers it.

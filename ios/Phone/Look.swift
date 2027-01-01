@@ -98,9 +98,18 @@ private struct PullDown: ViewModifier { let from: Double; let side: ((Double) ->
         .gesture(DragGesture(minimumDistance: from, coordinateSpace: .global).updating($held) { _, s, _ in s = true }
             .onChanged { let t = $0.translation; if !down, t.height > abs(t.width) { down = true; ui.pulled = ui.over.last?.id }; if down { ui.pull = max(0, t.height) } }
             .onEnded { let t = $0.translation; if down { if t.height > 110 || t.height > 30 && $0.predictedEndTranslation.height > 350 { close() } } else if abs(t.width) > 70 { side?(t.width) } })
-        .onChange(of: held) { if !held { down = false; if ui.pull > 0 { withAnimation(.snappy(duration: 0.25)) { ui.pull = 0 } } } } } }
+        .onChange(of: held) { if !held { down = false; if ui.pull > 0, ui.over.contains(where: { $0.id == ui.pulled }) { withAnimation(.snappy(duration: 0.25)) { ui.pull = 0 } } } } } }
+/// Slides a page up from below the screen, and back down all the way. Only the picture moves: `.move` would leave the strips at the top and bottom of the screen out, so the bar showed through at one end and a piece of the page stayed behind at the other.
+/// `down` is in pages, or in points when there is no `more`.
+private struct Rise: GeometryEffect { var down: Double; var more: Double?
+    var animatableData: Double { get { down } set { down = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: 0, y: more.map { down * (size.height + $0) } ?? down)) } }
+/// A page on its way out lets taps through, because to iOS it's still where it was.
+private struct Away: ViewModifier { let gone: Bool
+    func body(content: Content) -> some View { content.modifier(Rise(down: gone ? 1 : 0, more: Ui.shared.top + Ui.shared.foot).ignoredByLayout()).allowsHitTesting(!gone) } }
+extension AnyTransition { static var rise: AnyTransition { .modifier(active: Away(gone: true), identity: Away(gone: false)) } }
 struct Pulled: ViewModifier { let id: UUID; let ui = Ui.shared
-    func body(content: Content) -> some View { let y = ui.pull; content.offset(y: ui.pulled == id ? y : 0) } }
+    func body(content: Content) -> some View { let y = ui.pull; content.modifier(Rise(down: ui.pulled == id ? y : 0).ignoredByLayout()) } }
 
 extension Covers {
     private static var tints: [String: Color] = [:]
