@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.personal.kiku.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val SORTS = listOf("Recents", "Recently added", "A to Z", "Artist", "Most played")
@@ -95,12 +96,12 @@ private fun long(ms: Long) = (ms / 60_000).let { if (it >= 60) "${it / 60} h ${i
     }
 }
 
-@Composable internal fun TvMusic.Song(s: Item, number: String, detail: String?, list: Item? = null, click: () -> Unit) { val now = Deck.current?.id == s.id; val ink = if (now) kit.onChosen else kit.ink; val sub = if (now) kit.onChosen else kit.sub
-    kit.Press(click, Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), if (now) kit.chosen else Color.Transparent, null, { menu(s, list) }) {
+@Composable internal fun TvMusic.Song(s: Item, number: String, detail: String?, list: Item? = null, focus: FocusRequester? = null, held: Boolean = false, move: (() -> Unit)? = null, click: () -> Unit) { val now = Deck.current?.id == s.id; val lit = now || held; val ink = if (lit) kit.onChosen else kit.ink; val sub = if (lit) kit.onChosen else kit.sub
+    kit.Press(click, Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), if (lit) kit.chosen else Color.Transparent, focus, { menu(s, list, move = move) }) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(38.dp)) { if (now) kit.Bars(Deck.playing) else Text(number, style = kit.small) }
+            Box(Modifier.width(38.dp)) { if (held) Icon(Icons.Default.SwapVert, "Moving", Modifier.size(18.dp), kit.onChosen) else if (now) kit.Bars(Deck.playing) else Text(number, style = kit.small) }
             Column(Modifier.weight(1f)) { Text(s.name, style = kit.label, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis); if (!detail.isNullOrBlank()) Text(detail, style = kit.small, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            if (Likes.on(s)) Icon(Icons.Default.Favorite, "Liked", Modifier.padding(end = 10.dp).size(14.dp), if (now) kit.onChosen else kit.accent)
+            if (Likes.on(s)) Icon(Icons.Default.Favorite, "Liked", Modifier.padding(end = 10.dp).size(14.dp), if (lit) kit.onChosen else kit.accent)
             if (s.durationMs > 0) Text(clock(s.durationMs), style = kit.small, color = sub) } } }
 
 @Composable internal fun TvMusic.Art(i: Item?, px: Int, modifier: Modifier) = Box(modifier.background(kit.high), Alignment.Center) {
@@ -117,8 +118,22 @@ private fun long(ms: Long) = (ms / 60_000).let { if (it >= 60) "${it / 60} h ${i
     val showing = kit.showing(); LaunchedEffect(gone, showing) { if (showing && gone == start.id) { gone = null; kit.back() } }
     val first = remember { FocusRequester() }; var all by rememberSaveable { mutableStateOf(false) }; val who = if (artist) about(i.id) else null
     if (got.value == null && got.failed) return Box(Modifier.fillMaxSize().then(kit.page(null))) { kit.Failed("Can't reach your server.", got.retry) }
-    val songs = if (artist && !all) d.songs.take(5) else d.songs; val time = d.songs.sumOf { it.durationMs }
-    Box(Modifier.fillMaxSize().then(kit.appear()).then(kit.page(first))) { LazyColumn(contentPadding = PaddingValues(start = 44.dp, end = 44.dp, top = 32.dp, bottom = 40.dp)) {
+    // A playlist's own order can be changed: what you see moves at once, the server hears when you put the song down.
+    var order by remember { mutableStateOf<List<Item>?>(null) }
+    val listed = order ?: d.songs
+    LaunchedEffect(d.songs) { if (moving == null) order = null }
+    val keys = remember(listed) { val seen = HashMap<String, Int>(); listed.map { s -> (s.entryId ?: s.id).let { k -> "$k/${seen.merge(k, 1, Int::plus)}" } } }
+    val state = rememberLazyListState(); val scope = rememberCoroutineScope()
+    fun move(key: String, by: Int) { val n = keys.indexOf(key); val to = n + by
+        if (n >= 0 && to in listed.indices) { order = listed.toMutableList().apply { add(to, removeAt(n)) }; scope.launch { state.animateScrollToItem((to - 2).coerceAtLeast(0)) } } }
+    fun drop(s: Item) { moving = null; val now = order?.map { it.id } ?: return
+        if (now == d.songs.map { it.id }) { order = null; return }
+        tryTo { try {
+            val whole = Api.playlistTracks(i.id, true); val from = whole.indexOfFirst { it.id == s.id }
+            if (whole.count { it.id == s.id } > 1) { order = null; say(TWICE) } else if (from >= 0) { Api.movePlaylistItem(i.id, whole[from].entryId ?: s.id, placeIn(whole.map { it.id }, now, now.indexOf(s.id))); Likes.changed() }
+        } catch (e: Exception) { order = null; throw e } } }
+    val songs = if (artist && !all) listed.take(5) else listed; val time = d.songs.sumOf { it.durationMs }
+    Box(Modifier.fillMaxSize().then(kit.appear()).then(kit.page(first))) { LazyColumn(state = state, contentPadding = PaddingValues(start = 44.dp, end = 44.dp, top = 32.dp, bottom = 40.dp)) {
         item { Row(kit.top().padding(bottom = 22.dp)) {
             Art(if (i.imageId == null) d.songs.firstOrNull()?.takeIf { i.type == "Playlist" } ?: i else i, 480, Modifier.size(190.dp).clip(if (artist) CircleShape else RoundedCornerShape(14.dp))); Spacer(Modifier.width(26.dp))
             Column(Modifier.weight(1f)) {
@@ -135,9 +150,11 @@ private fun long(ms: Long) = (ms / 60_000).let { if (it >= 60) "${it / 60} h ${i
                     if (who != null) kit.Pill("About", Icons.Default.Info, false, false, Modifier, null) { kit.go(Place("About", i)) }
                     kit.Pill("More", Icons.Default.MoreHoriz, false, false, Modifier, null) { menu(i) } } } } }
         if (!d.ready) item { Text("Loading…", style = kit.small) } else if (d.songs.isEmpty()) item { Text(if (i.type == "Playlist") "No songs yet. Hold OK on a song and choose Add to playlist." else if (i.type == "Liked") "No liked songs yet. Hold OK on a song to like it." else "No songs here.", style = kit.text) }
-        items(songs.size) { n -> val s = songs[n]; Column {
+        items(songs.size, key = { keys[it] }) { n -> val s = songs[n]; val key = keys[n]; Column {
             if (album && (d.songs.lastOrNull()?.disc ?: 1) > 1 && (n == 0 || songs[n - 1].disc != s.disc)) Text("Disc ${s.disc}", Modifier.padding(14.dp, 8.dp), style = kit.small)
-            Song(s, "${if (album && s.track > 0) s.track else n + 1}", if (album) s.artist.takeIf { it != i.artist } else if (artist) s.album else listOf(s.artist, s.album).filter { it.isNotEmpty() }.joinToString(" · "), i.takeIf { it.type == "Playlist" }) { play(d.songs, n, i.name) } } }
+            val number = "${if (album && s.track > 0) s.track else n + 1}"; val detail = if (album) s.artist.takeIf { it != i.artist } else if (artist) s.album else listOf(s.artist, s.album).filter { it.isNotEmpty() }.joinToString(" · ")
+            if (i.type != "Playlist") Song(s, number, detail) { play(listed, n, i.name) }
+            else { val held = moving == key; Movable(held, { move(key, it) }, { drop(s) }) { focus -> Song(s, number, detail, i, focus, held, { moving = key }.takeIf { d.ready && s.entryId != null }) { play(listed, n, i.name) } } } } }
         if (artist && d.songs.size > 5) item { Box(Modifier.padding(14.dp, 8.dp)) { kit.Pill(if (all) "Show fewer" else "Show all ${d.songs.size} songs", null, false, false, Modifier, null) { all = !all } } }
         item { Spacer(Modifier.height(20.dp)); Shelf(if (album) "More by ${i.main}" else "Albums", d.albums.map { it.copy(artist = it.year?.toString() ?: "") }) }
         item { Shelf("Similar in your library", d.similar) }

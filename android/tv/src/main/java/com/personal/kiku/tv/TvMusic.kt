@@ -1,11 +1,17 @@
 package com.personal.kiku.tv
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.*
 import com.personal.kiku.*
 
 /** The music section of a TV app. Make one per app, show [Section] as its music tab and [Page] for each [Place], and draw [Windows] on top of everything. */
@@ -44,11 +50,16 @@ class TvMusic(val kit: Kit) : Shell {
         kit.Choose(if (Connect.others.isEmpty()) "Open Kiku on another device to see it here" else "Where the music plays", list, Connect.others.indexOfFirst { it.id == away?.id } + 1, close)
     }
 
-    fun menu(i: Item, list: Item? = null, uid: Long? = null) {
+    /** The song in the queue or a playlist that ▲ and ▼ are moving, by its key there. */
+    internal var moving by mutableStateOf<Any?>(null)
+
+    /** [move] starts moving this song, where its list can be put in another order. */
+    fun menu(i: Item, list: Item? = null, uid: Long? = null, move: (() -> Unit)? = null) {
         val first = if (i.type == "Audio") (if (uid == null) listOf(Act("play", "Play") { play(listOf(i), from = i.album) }) else emptyList()) else listOf(Act("play", "Play") { all(i) }, Act("shuffle", "Shuffle") { all(i, true) })
         val page = if (i.type == "Audio") emptyList() else listOf(Act("open", "Open its page") { open(i) })
         val edit = if (i.type != "Playlist") emptyList() else listOf(Act("rename", "Rename") { rename(i) }, Act("delete", "Delete playlist", danger = true) { delete(i) })
-        kit.menu(i.name, tagged(i), picture(i, 240), first + page + acts(i, list, uid) + edit + kit.extra(i))
+        val order = listOfNotNull(move?.let { Act("move", "Move") { it(); say("▲ ▼ moves it, OK puts it down") } })
+        kit.menu(i.name, tagged(i), picture(i, 240), first + page + order + acts(i, list, uid) + edit + kit.extra(i))
     }
     private fun rename(i: Item) = show { close -> kit.Type("Rename playlist", "Name", i.name, "Save", close) { t -> val n = t.trim(); if (n.isNotEmpty()) { close(); if (n != i.name) tryTo("Renamed to $n") { Api.renamePlaylist(i.id, n); Likes.changed() } } } }
     private fun delete(i: Item) = show { close -> kit.Sure("Delete “${i.name}”?", "This removes the playlist from your server for good. The songs stay.", "Delete playlist", close) {
@@ -74,6 +85,27 @@ class TvMusic(val kit: Kit) : Shell {
 }
 
 internal fun picture(i: Item, px: Int) = Api.image(i.imageId, px, i.tag)
+
+/** A row that can be moved. While [on], ▲ and ▼ move it and OK, Back, ◀ or ▶ put it down. */
+@Composable internal fun Movable(on: Boolean, by: (Int) -> Unit, drop: () -> Unit, row: @Composable (FocusRequester) -> Unit) {
+    val focus = remember { FocusRequester() }
+    BackHandler(on, drop)
+    // The menu it was chosen from had the focus.
+    LaunchedEffect(on) { if (on) runCatching { focus.requestFocus() } }
+    Box(Modifier.onPreviewKeyEvent { e ->
+        if (!on) return@onPreviewKeyEvent false
+        val down = e.type == KeyEventType.KeyDown
+        when (e.key) {
+            Key.DirectionUp -> if (down) by(-1)
+            Key.DirectionDown -> if (down) by(1)
+            Key.DirectionLeft, Key.DirectionRight -> if (down) drop()
+            // On the way up, so that the row doesn't take the same press as a click.
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!down) drop()
+            else -> return@onPreviewKeyEvent false
+        }
+        true
+    }) { row(focus) }
+}
 
 /** What a page has so far. [failed] is true when the newest try didn't reach the server. */
 internal class Got<T>(val value: T?, val failed: Boolean, val fresh: Boolean, val retry: () -> Unit)
