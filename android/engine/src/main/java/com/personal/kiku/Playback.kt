@@ -18,8 +18,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -125,9 +127,15 @@ object Playback {
     }
 
     private val music = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    /** Whether the next song will fade in on [other]. The player in front then leaves it alone, or it would be downloaded twice. Read on the players' own threads. */
+    @Volatile private var fades = false
+    private fun loads() = object : DefaultLoadControl() {
+        // The position is below 0 for a song that hasn't begun. In the last second the fade isn't coming any more, and the song simply follows.
+        override fun shouldContinueLoading(p: LoadControl.Parameters) = !(fades && p.playbackPositionUs < 0 && p.bufferedDurationUs > Fade.SHORTEST * 1000) && super.shouldContinueLoading(p)
+    }
     /** Only the player in front asks Android for the sound ([focus]); if both did, one would pause the other. */
     private fun make(c: Context, focus: Boolean): ExoPlayer {
-        val p = ExoPlayer.Builder(c, sound(c)).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(c, http)))
+        val p = ExoPlayer.Builder(c, sound(c)).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(c, http))).setLoadControl(loads())
             .setAudioAttributes(music, focus).setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
         p.addListener(object : Player.Listener {
             // The other player only finishes the old song or waits with the next one.
@@ -147,7 +155,11 @@ object Playback {
             // Pausing or a phone call silences the end of the last song too, not only the one that is starting.
             override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { if (p === player) { if (on) onStart?.invoke() else endFade() } }
             override fun onPlaybackSuppressionReasonChanged(reason: Int) { if (p === player && reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) endFade() }
-            override fun onPlaybackStateChanged(state: Int) { if (p === player && state == Player.STATE_ENDED && sleepAfterSong) { player.pause(); sleep(null) } }
+            override fun onPlaybackStateChanged(state: Int) { if (p === player && state == Player.STATE_ENDED) {
+                // Nothing follows, so this is where the server hears the last song is over, and scrobblers count it.
+                reported?.let { reported = null; begun = 0; send("/Stopped", it, heard, JSONObject()) }
+                if (sleepAfterSong) { player.pause(); sleep(null) }
+            } }
             // One more try each time a song gets stuck, in case the phone has just moved between the home and away addresses.
             override fun onPlayerError(e: PlaybackException) { if (p !== player) return; val i = current; val go = player.playWhenReady; scope.launch {
                 if (i != null && retried != i.uid) { retried = i.uid; retriedAt = player.currentPosition; if (Api.connect() && current?.uid == i.uid) { refresh(); player.prepare(); player.playWhenReady = go; return@launch } }
@@ -217,7 +229,8 @@ object Playback {
         scope.launch { val ok = order.withLock { Api.report(what, id, ms, more, auth) }; if (!ok && what.isEmpty() && begun == uid) begun = 0 } } // The server missed the start, so it hears it again once it's back.
     /** Tells the server and any device watching what plays here, so your other devices can show and control it. */
     private fun report(what: String = "/Progress") {
-        val now = current ?: return; if (reported != now.id) return
+        val now = current ?: return
+        if (reported != now.id) { if (reported == null) Connect.tellAll(); return } // The server already knows the queue is over, but a device watching still shows it.
         val o = JSONObject().put("IsPaused", !going).put("PlaylistItemId", Connect.tag(now)).put("RepeatMode", Device.LOOPS[player.repeatMode]).put("PlaybackOrder", if (shuffle) "Shuffle" else "Default")
             .put("PlayMethod", if (player.currentMediaItem?.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8) "Transcode" else "DirectPlay")
         send(what, now.id, player.currentPosition, o); Connect.tellAll()
@@ -234,10 +247,9 @@ object Playback {
     private fun loudness(i: Item?) = if (Store.level) 10f.pow((i?.gain?.plus(Host.lift) ?: 0f) / 20f).coerceIn(0.05f, 1f) else 1f
 
     private fun crossfade() {
-        val x = Store.crossfade * 1000L; val now = current ?: return
-        if (x == 0L || !playing || sleepAfterSong || repeat == Player.REPEAT_MODE_ONE || player.duration < x * 3 || fading?.isActive == true) return
-        val at = player.nextMediaItemIndex; val next = queue.getOrNull(at) ?: return
-        if (Store.gapless && now.albumId != null && now.albumId == next.albumId) return
+        val x = Store.crossfade * 1000L; val now = current; val at = player.nextMediaItemIndex; val next = queue.getOrNull(at)
+        fades = x > 0 && !sleepAfterSong && repeat != Player.REPEAT_MODE_ONE && player.duration >= x * 3 && now != null && next != null && !(Store.gapless && now.albumId != null && now.albumId == next.albumId)
+        if (!fades || next == null || !playing || fading?.isActive == true) return
         val left = player.duration - player.currentPosition
         if (Fade.prepares(left, x) && lined != next.uid) { lined = next.uid; other.volume = 0f; other.setMediaItem(player.getMediaItemAt(at)); other.playWhenReady = false; other.prepare() }
         // If the next song isn't ready in time it starts a little later, with a shorter fade, or simply follows the old one.

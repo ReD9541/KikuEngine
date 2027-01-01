@@ -341,7 +341,7 @@ public let SIMILAR = "Similar songs"
     private func ended(_ i: AVPlayerItem?) {
         if let i, let last, i !== last { return } // The next song is already on.
         if sleepAfterSong { pause("the sleep timer"); if let r = reported { reported = nil; send("/Stopped", r, heard, [:]) }; begun = 0; let n = following ?? index; player.removeAllItems(); upcoming = nil; index = n; position = 0; sleep(nil); save(); info() } else if let n = following { if player.items().count < 2, fade >= 1 { if queue[n].uid == begun { begun = 0 }; index = n; start() } } // The fade never came, so it simply follows.
-        else { dry = current?.uid ?? 0; begun = 0; player.pause(); player.removeAllItems(); position = 0; save() }
+        else { if let r = reported { reported = nil; send("/Stopped", r, heard, [:]) }; dry = current?.uid ?? 0; begun = 0; player.pause(); player.removeAllItems(); position = 0; save() }
     }
     /// Tries a stuck song again once, in case the phone has just moved between the home and away addresses.
     private func failed() {
@@ -448,7 +448,8 @@ public let SIMILAR = "Similar songs"
         if !ok, what.isEmpty, begun == uid { begun = 0 } } } // The server missed the start, so it hears it again once it's back.
     /// Tells the server and any device watching what plays here, so your other devices can show and control it.
     private func report(_ what: String = "/Progress") {
-        guard let now = current, reported == now.id else { return }
+        guard let now = current else { return }
+        guard reported == now.id else { if reported == nil { MainActor.assumeIsolated { Connect.shared.tellAll() } }; return } // The server already knows the queue is over, but a device watching still shows it.
         let o: [String: Any] = ["IsPaused": !active, "PlaylistItemId": MainActor.assumeIsolated { Connect.tag(now) }, "RepeatMode": Device.loops.first { $0.1 == loop }!.0, "PlaybackOrder": shuffle ? "Shuffle" : "Default",
             "PlayMethod": (player.currentItem?.asset as? AVURLAsset)?.url.pathExtension == "m3u8" ? (player.currentItem?.asset as? AVURLAsset)?.url.query?.contains("audioCodec=flac") == true ? "DirectStream" : "Transcode" : "DirectPlay"]
         send(what, now.id, position, o); MainActor.assumeIsolated { Connect.shared.tellAll() }
