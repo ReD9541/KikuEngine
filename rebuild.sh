@@ -3,6 +3,8 @@
 #   rebuild.sh [app...]                      test and build only: nothing is published or installed
 #   rebuild.sh --update [app...]             say what will be published and installed, ask, build all, then do it
 #   rebuild.sh --update --dry-run [app...]   only say it, and what is still in the way
+#   rebuild.sh --auto [--dry-run] [app...]   what runs after a push (see hooks/reference-transaction): the same without the question, for the
+#                                            apps that don't have this engine yet. It raises their versions, and leaves out an app with something in the way
 set -u
 setopt pipe_fail
 
@@ -27,9 +29,9 @@ BRANDED=$ROOT/../tv/ReD-TV
 export JAVA_HOME=${JAVA_HOME:-"/Applications/Android Studio.app/Contents/jbr/Contents/Home"}
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 
-update= dry=; typeset -a names picked; typeset -A folder way state
-for a in "$@"; do case $a in --update) update=1 ;; --dry-run) dry=1 ;; -*) sed -n '2,5p' "$0"; exit 1 ;; *) picked+=$a ;; esac; done
-[[ -n $dry && -z $update ]] && { echo "--dry-run goes with --update."; exit 1 }
+update= dry= auto=; typeset -a names picked; typeset -A folder way state
+for a in "$@"; do case $a in --update) update=1 ;; --dry-run) dry=1 ;; --auto) update=1 auto=1 ;; -*) sed -n '2,7p' "$0"; exit 1 ;; *) picked+=$a ;; esac; done
+[[ -n $dry && -z $update ]] && { echo "--dry-run goes with --update or --auto."; exit 1 }
 for line in $APPS; do
   parts=(${(s:|:)${line// /}}); names+=$parts[1]; folder[$parts[1]]=$parts[2]; way[$parts[1]]=$parts[3]
 done
@@ -48,29 +50,93 @@ engine=$(sed -n 's/.*version = "\(.*\)"/\1/p' $HERE/ios/Sources/Version.swift)
 # Whether the engine is exactly the one tagged with its version. Texts and this script may differ.
 tagged() { git -C $HERE diff --quiet v$engine -- Package.swift ios android 2>/dev/null && [[ -z $(git -C $HERE status --porcelain) ]] }
 
+# What a push brings to an app is noted here, so the next one only does the apps that are behind.
+DONE=$HERE/.git/updated
+behind() { [[ $(cat $DONE/$1 2>/dev/null) != $engine ]] }
+# An Android app is only offered as an update with a higher version. This gives the next one, above everything in its changelog: 1.6.0 > 1.6.1, 2.6-native > 2.6.1-native.
+# JellyTV and ReD TV have one version, so the second keeps what the first was raised to.
+next() {
+  local v=$(version $1) log=$(repo $1)/CHANGELOG.md top end; local -a n
+  grep -qF "## [$v]" $log || { print -r -- $v; return }
+  [[ $v == *-* ]] && end=-${v#*-}
+  top=$({ print -r -- ${v%%-*}; sed -n 's/^## \[\([0-9][0-9.]*\).*/\1/p' $log } | sort -V | tail -1)
+  n=(${(s:.:)top}); if (( $#n < 3 )); then n+=1; else (( n[3]++ )); fi
+  print -r -- ${(j:.:)n}$end
+}
+raised() { [[ $way[$1] == (iphone|ipad|mac) ]] || grep -qF -- "- Music engine $engine" $(repo $1)/CHANGELOG.md }
+# What changed, in the words of the engine's tag.
+notes() { [[ $(git -C $HERE cat-file -t v$engine 2>/dev/null) == tag ]] && git -C $HERE tag -l --format='%(contents)' v$engine | sed '/^$/d; s/^- //; s/^/- /' }
+typeset -A wrote   # each file `raise` changed, and how it left it: nothing else in those projects is touched, as someone may be working there
+raise() {
+  local v=$(next $1) old=$(version $1) log=$(repo $1)/CHANGELOG.md gradle=$ROOT/$folder[$1]/app/build.gradle.kts
+  # Lines waiting under Unreleased are in this build, so they come after these and belong to the new version.
+  NEW="## [$v] - $(date +%F)"$'\n### Changed\n'"- Music engine $engine"$'\n'"$(notes)" perl -0pi -e 's/^## \[Unreleased\]\n/$&\n$ENV{NEW}\n/m' $log && raised $1 || return 1
+  [[ $v == $old ]] || V=$v perl -pi -e 's/(versionCode = )(\d+)/$1.($2+1)/e; s/(versionName = ").*?"/$1$ENV{V}"/' $gradle
+  local f; for f in ${log:A} ${gradle:A}; do git -C ${f:h} diff --quiet -- $f || wrote[$f]=$(cksum < $f); done
+  [[ $(version $1) == $v ]]
+}
+back() { local f; for f in ${(k)wrote}; do [[ $(cksum < $f) == $wrote[$f] ]] && git -C ${f:h} checkout -q -- $f || echo "Left as it is, because it was edited meanwhile: $f"; done }
+# Commits what `raise` changed: on feature/engine, merged into main. Without checking anything out, so the files stay as they were built.
+keep() {
+  local r t f p index; local -a files; for r in $(git -C $ROOT/$folder[$1] rev-parse --show-toplevel) $(repo $1); do
+    files=(${(M)${(k)wrote}:#${r:A}/*}); (( $#files )) || continue
+    p=$(git -C $r rev-parse main) index=$LOGS/index; [[ $(git -C $r symbolic-ref HEAD) == refs/heads/main ]] || return 1
+    t=$(export GIT_INDEX_FILE=$index; git -C $r read-tree main && git -C $r add -- $files && git -C $r write-tree) || return 1
+    f=$(git -C $r commit-tree $t -p $p -m "Music engine $engine") || return 1
+    # A branch with work that isn't in main yet is left alone.
+    if ! git -C $r show-ref -q --verify refs/heads/feature/engine || git -C $r merge-base --is-ancestor feature/engine main; then
+      git -C $r update-ref refs/heads/feature/engine $f && f=$(git -C $r commit-tree $t -p $p -p $f -m "Merge feature/engine") || return 1
+    fi
+    git -C $r update-ref refs/heads/main $f $p && git -C $r add -- $files || return 1
+    for f in $files; do unset "wrote[$f]"; done
+  done
+}
+
+# What is in the way of updating an app.
+inway() {
+  local a=$1 v=$(version $1) repo=$(repo $1) r
+  [[ $way[$a] != mac ]] || ! pgrep -qf "$MAC/" || echo "$a: ReD TV is open on this Mac; close it."
+  [[ -z $(git -C $repo status --porcelain) ]] || echo "$a: ${repo:t} has uncommitted changes."
+  [[ $(git -C $repo branch --show-current) == main ]] || echo "$a: ${repo:t} is not on main."
+  [[ $way[$a] != branded || -z $(git -C $ROOT/$folder[$a] status --porcelain) ]] || echo "$a: JellyTV, which it is built from, has uncommitted changes."
+  if [[ -n $auto ]]; then
+    # Work that waits for a yes must not go out along with the engine.
+    local -aU both; both=($repo $(git -C $ROOT/$folder[$a] rev-parse --show-toplevel))
+    for r in $both; do
+      git -C $r merge-base --is-ancestor main origin/main || echo "$a: ${r:t} has commits that aren't pushed yet, and they would go out too."
+    done
+    return
+  fi
+  if [[ $way[$a] == (publish|release|branded) ]]; then
+    grep -qF "## [$v]" $repo/CHANGELOG.md || echo "$a: CHANGELOG.md has no section for $v."
+    git -C $repo ls-remote --exit-code --tags origin refs/tags/v$v >/dev/null 2>&1
+    case $? in 0) echo "$a: $v is already released, so nobody would be offered this build. Raise its version." ;; 2) ;; *) echo "$a: can't ask GitHub which versions are released." ;; esac
+  fi
+}
 plan() {
-  local a v repo; problems=()
-  [[ $(git -C $HERE branch --show-current) == main ]] || problems+="The engine is not on main."
-  tagged || problems+="The engine is not the tagged $engine: raise the version in ios/Sources/Version.swift, commit, and run git tag v<version>."
+  local a v repo; local -a problems stop ok its
+  [[ $(git -C $HERE branch --show-current) == main ]] || stop+="The engine is not on main."
+  tagged || stop+="The engine is not the tagged $engine: raise the version in ios/Sources/Version.swift, commit, and run git tag -a v<version>."
+  if [[ -n $auto ]]; then
+    [[ $(git -C $HERE rev-parse HEAD) == $(git -C $HERE rev-parse origin/main) ]] || stop+="The engine has commits that aren't pushed."
+    [[ -n $(notes) ]] || stop+="The tag v$engine doesn't say what changed: make it with git tag -a v$engine -m '...', in words for the people who use the apps."
+  fi
+  for a in $picked; do its=("${(@f)$(inway $a)}"); its=($its); problems+=($its); (( $#its )) || ok+=$a; done
+  [[ -z $auto ]] || picked=($ok)
   echo "With engine $engine, this will:"
   for a in $picked; do
-    v=$(version $a) repo=$(repo $a)
+    v=$(version $a) repo=$(repo $a); [[ -z $auto ]] || raised $a || v="$v > $(next $a)"
     case $way[$a] in
       publish) echo "- $a $v: publish to the home server for the tablet's own updater, and install on the tablet if it is connected" ;;
-      release|branded) echo "- $a $v: push ${repo:t} to GitHub, make release v$v there with the APK, and publish it where the app looks for updates" ;;
+      release|branded) echo "- $a $v: push ${repo:t} to GitHub, make release v${v##* } there with the APK, and publish it where the app looks for updates" ;;
       iphone|ipad) echo "- $a $v: install on the $way[$a] with renew, which keeps its own copy of the app and of the engine" ;;
-      mac) echo "- $a $v: replace $MAC"; pgrep -qf "$MAC/" && problems+="$a: ReD TV is open on this Mac; close it." ;;
+      mac) echo "- $a $v: replace $MAC" ;;
     esac
-    [[ -z $(git -C $repo status --porcelain) ]] || problems+="$a: ${repo:t} has uncommitted changes."
-    [[ $(git -C $repo branch --show-current) == main ]] || problems+="$a: ${repo:t} is not on main."
-    [[ $way[$a] != branded || -z $(git -C $ROOT/$folder[$a] status --porcelain) ]] || problems+="$a: JellyTV, which it is built from, has uncommitted changes."
-    if [[ $way[$a] == (publish|release|branded) ]]; then
-      grep -qF "## [$v]" $repo/CHANGELOG.md || problems+="$a: CHANGELOG.md has no section for $v."
-      git -C $repo ls-remote --exit-code --tags origin refs/tags/v$v >/dev/null 2>&1
-      case $? in 0) problems+="$a: $v is already released, so nobody would be offered this build. Raise its version." ;; 2) ;; *) problems+="$a: can't ask GitHub which versions are released." ;; esac
-    fi
   done
-  (( ! $#problems )) || { echo "\nIn the way:"; print -rl -- "- "$^problems; return 1 }
+  (( $#picked )) || echo "- nothing"
+  problems=($stop $problems); left=($problems)
+  (( ! $#problems )) || { echo "\nIn the way:"; print -rl -- "- "$^problems }
+  if [[ -n $auto ]]; then (( ! $#stop )); else (( ! $#problems )); fi
 }
 
 summary() { echo "\nEngine $engine$(tagged || echo ' (changed since its tag)')"; for a in $picked; do printf '  %-13s %-11s %s\n' $a "$(version $a)" "$state[$a]"; done }
@@ -115,24 +181,49 @@ mac() {
 update() {
   local repo=$(repo $1)
   case $way[$1] in
-    publish) $repo/publish.sh ;;
+    publish) $repo/publish.sh && { [[ -z $auto ]] || git -C $repo push -q origin main } ;;
     release|branded) $RELEASE $repo $(version $1) $LOGS/$1.apk ;;
     iphone|ipad) renewed $1 ;;
     mac) mac $1 ;;
   esac
 }
 
+typeset -a left
+tell() { osascript -e 'on run a' -e 'display notification (item 2 of a) with title (item 1 of a)' -e 'end run' "Music engine $engine" "$1" >/dev/null 2>&1 }
+if [[ -n $auto ]]; then
+  # Another push while this runs waits its turn, and then finds what is left.
+  mkdir -p $DONE; : >> $DONE/lock; zmodload zsh/system; [[ -n $dry ]] || zsystem flock $DONE/lock
+  typeset -a new; for a in $picked; do behind $a && new+=$a; done; picked=($new)
+  (( $#picked )) || { echo "Every app has engine $engine."; exit }
+  echo "\n$(date '+%F %T')"
+fi
 if [[ -n $update ]]; then
-  plan || exit 1
+  plan || { [[ -z $auto || -n $dry ]] || tell "Nothing was updated. $left[1]"; exit 1 }
   [[ -z $dry ]] || { echo "\nDry run: nothing was built, published or installed."; exit }
-  read -q "?Go ahead? [y/N] " || { echo "\nNothing was done."; exit 1 }; echo
+  [[ -n $auto ]] || { read -q "?Go ahead? [y/N] " || { echo "\nNothing was done."; exit 1 }; echo }
+  (( $#picked )) || { tell "Nothing was updated. $left[1]"; exit 1 }
 fi
 
 LOGS=$(mktemp -d)
 for a in $picked; do state[$a]='not built'; done
-trap summary EXIT
+raising=
+finish() { [[ -z $raising ]] || { back; tell "A build or test failed, so nothing was updated. See the log." }; summary }
+trap finish EXIT
+if [[ -n $auto ]]; then raising=1; for a in $picked; do raised $a || raise $a || { echo "Couldn't raise the version of $a."; exit 1 }; done; fi
 step "Engine tests Android" engine_android
 step "Engine tests Apple" engine_apple
 for a in $picked; do state[$a]=FAILED; step "Build $a" build $a; state[$a]=built; done
 [[ -n $update ]] || exit 0
-for a in $picked; do state[$a]="built, update FAILED"; step "Update $a" update $a; tail -1 $LOGS/Update-$a.log; state[$a]=updated; done
+raising=
+[[ -z $auto ]] || for a in $picked; do keep $a || { echo "Couldn't commit the new version of $a."; tell "Couldn't commit the new version of $a."; exit 1 }; done
+mkdir -p $DONE
+for a in $picked; do
+  state[$a]="built, update FAILED"
+  # After a push nobody is watching: one device that is asleep doesn't hold up the others.
+  if [[ -n $auto ]]; then ( step "Update $a" update $a ) || { left+="$a: the update failed."; continue }; else step "Update $a" update $a; fi
+  tail -1 $LOGS/Update-$a.log; state[$a]=updated; print -r -- $engine > $DONE/$a
+done
+if [[ -n $auto ]]; then
+  ok=(${(k)state[(R)updated]}); tell "Updated: ${(j:, :)ok:-nothing}.${left:+ Left: ${(j: :)left}}"
+  (( ! $#left )) || { echo "\nLeft:"; print -rl -- "- "$^left; echo "For those: ./rebuild.sh --update <app>"; exit 1 }
+fi
