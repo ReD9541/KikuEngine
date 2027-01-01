@@ -174,7 +174,7 @@ public let SIMILAR = "Similar songs"
                          p.observe(\.currentItem) { [weak self] p, _ in DispatchQueue.main.async { if let self, p === self.player { self.moved() } } }]
             p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self, weak p] t in
                 guard let self, p === player, t.seconds.isFinite, player.currentItem != nil else { return }
-                if aimed == nil { gliding = abs(t.seconds * 1000 - position) < 1500; position = t.seconds * 1000 }; ticks += 1; overlap()
+                if aimed == nil { gliding = abs(t.seconds * 1000 - position) < 1500; position = t.seconds * 1000 }; if current?.id == reported, player.currentItem === last { heard = position }; ticks += 1; overlap()
                 if retried != 0, retried == current?.uid, position > retriedAt + 10_000 { retried = 0 }
                 if playing, ticks % 20 == 0 { report(); savePlace() }
             }
@@ -324,7 +324,7 @@ public let SIMILAR = "Similar songs"
     }
     private func ended(_ i: AVPlayerItem?) {
         if let i, let last, i !== last { return } // The next song is already on.
-        if sleepAfterSong { pause("the sleep timer"); if let r = reported { reported = nil; send("/Stopped", r, 0, [:]) }; begun = 0; let n = following ?? index; player.removeAllItems(); upcoming = nil; index = n; position = 0; sleep(nil); save(); info() } else if let n = following { if player.items().count < 2, fade >= 1 { if queue[n].uid == begun { begun = 0 }; index = n; start() } } // The fade never came, so it simply follows.
+        if sleepAfterSong { pause("the sleep timer"); if let r = reported { reported = nil; send("/Stopped", r, heard, [:]) }; begun = 0; let n = following ?? index; player.removeAllItems(); upcoming = nil; index = n; position = 0; sleep(nil); save(); info() } else if let n = following { if player.items().count < 2, fade >= 1 { if queue[n].uid == begun { begun = 0 }; index = n; start() } } // The fade never came, so it simply follows.
         else { dry = current?.uid ?? 0; begun = 0; player.pause(); player.removeAllItems(); position = 0; save() }
     }
     /// Tries a stuck song again once, in case the phone has just moved between the home and away addresses.
@@ -407,8 +407,10 @@ public let SIMILAR = "Similar songs"
     @ObservationIgnored private var begun = 0
     /// Whether you want music on, even while a phone call holds it.
     @ObservationIgnored private var wants = false
-    private func tell() { guard let c = current else { return }; reported = c.id; report(begun == c.uid ? "/Progress" : ""); if !Store.shared.quiet { begun = c.uid } }
-    private func began() { applyLevel(); if let r = reported, r != current?.id { send("/Stopped", r, 0, [:]) }; tell(); if let c = current, similar.contains(c.uid) { source = SIMILAR }; save(); info(); grow() }
+    /// How far the reported song got: a stop at 0 makes the server, and scrobblers, count it as skipped.
+    @ObservationIgnored private var heard = 0.0
+    private func tell() { guard let c = current else { return }; if reported != c.id { heard = 0 }; reported = c.id; report(begun == c.uid ? "/Progress" : ""); if !Store.shared.quiet { begun = c.uid } }
+    private func began() { applyLevel(); if let r = reported, r != current?.id { send("/Stopped", r, heard, [:]) }; tell(); if let c = current, similar.contains(c.uid) { source = SIMILAR }; save(); info(); grow() }
     /// Songs Kiku added itself once your own were running out, and the song after which there was nothing left.
     @ObservationIgnored private var similar = Set<Int>(); @ObservationIgnored private var grown = 0; @ObservationIgnored private var dry = 0
     public func isSimilar(_ i: Item?) -> Bool { i.map { similar.contains($0.uid) } ?? false }
