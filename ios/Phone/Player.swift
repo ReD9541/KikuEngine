@@ -52,7 +52,7 @@ struct PlayerView: View { private var away: Device? { Connect.shared.remote }; l
                 if two { VStack(spacing: 0) { top(now); Spacer(minLength: 0); song(now, soft, min(460, g.size.height * 0.5)); Spacer(minLength: 0) }.frame(width: g.size.width * 0.5) }
                 ScrollView { VStack(spacing: 0) {
                 if two { Color.clear.frame(height: 44) }
-                else if Prefs.shared.fullArt, !ui.wide { VStack(spacing: 0) { top(now); WideCover(item: now).pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
+                else if Prefs.shared.fullArt, !ui.wide { VStack(spacing: 0) { top(now); Spacer(minLength: 0); WideCover(item: now).pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
                     Spacer(minLength: 12); rest(now, soft) }.padding(.bottom, 6).frame(minHeight: g.size.height) }
                 else { top(now); song(now, soft, min(ui.wide ? 560 : 420, g.size.height * 0.5)) }
                 if Prefs.shared.lyrics, !lines.isEmpty { let l = linesOf == now.id ? lines : [], bg = L.lyrics ?? wordsColor(tint); LyricsCard(lines: l, bg: bg) { ui.openLyrics(now, l, bg) }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ui.slot = $0 }.padding(.horizontal, 16).padding(.top, 14) }
@@ -76,8 +76,8 @@ private struct WideCover: View { let item: Item; @State private var block = 0.0;
         Cover(item: item, px: 1000, corner: 0)
             .mask { LinearGradient(stops: [.init(color: edge, location: 0), .init(color: .black, location: 0.1), .init(color: .black, location: 0.86), .init(color: edge, location: 1)], startPoint: .top, endPoint: .bottom) }
             .clipShape(.rect(cornerRadius: 8 * block / scale)).scaleEffect(scale) // Only drawn smaller, so the page doesn't move under the finger.
-            // 54 is the height of the buttons above it; the change takes the next 130 points of scrolling.
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { width = max(1, $0.width); block = min(1, max(0, (54 - $0.minY) / 130)) }
+            // How far the page has scrolled: where the cover is on the page, less where it is on the screen. The change takes 130 points.
+            .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width, height: $0.frame(in: .named("player")).minY - $0.frame(in: .scrollView).minY) } action: { width = max(1, $0.width); block = min(1, max(0, $0.height / 130)) }
     }
 }
 /// A scroll view kept without redrawing anything.
