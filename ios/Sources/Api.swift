@@ -283,7 +283,16 @@ public enum Api {
         catch let e as Pages.Missing { guard filters == nil, genre == nil, start == 0, let l = try await Kept.answer(type, search: search, parent: parent, artist: artist, albumArtist: albumArtist, limit: limit) else { throw e }; return every ? l : Asian.shared.keep(l) }
     }
     public static func artists(search: String? = nil, limit: Int = 100, start: Int = 0, liked: Bool? = nil, every: Bool = false) async throws -> [Item] { if Pages.only, let search { return Kept.search(try await artists(limit: ARTISTS, every: every), search, limit) }; return try await list("/Artists/AlbumArtists", ["userId": me, "searchTerm": search, "limit": limit, "startIndex": start, "sortBy": "SortName", "isFavorite": liked, "enableImageTypes": "Primary", "imageTypeLimit": 1], keep: search == nil, every: every) }
-    public static func genres() async throws -> [Item] { try await list("/MusicGenres", ["userId": me, "sortBy": "SortName", "limit": 60]) }
+    /// Only the genres your songs carry: the server also lists ones with nothing to play.
+    public static func genres() async throws -> [Item] {
+        let l = try await list("/MusicGenres", ["userId": me, "sortBy": "SortName"])
+        func carried(_ songs: [Item]) -> [Item] { let used = Set(Asian.shared.keep(songs).flatMap(\.genres).map { $0.lowercased() }); return l.filter { used.contains($0.name.lowercased()) } }
+        guard let kept = try? await Pages.keptOr({ try await everything("Audio") }) else { return l }
+        let some = carried(kept); if !some.isEmpty { return some }
+        // The copy kept on the phone is too old to know any of them.
+        guard let fresh = try? await everything("Audio") else { return l }
+        return carried(fresh)
+    }
     /// Everything of one kind, for the library kept on the phone.
     public static func everything(_ type: String) async throws -> [Item] { try await list("/Items", ["userId": me, "recursive": true, "includeItemTypes": type, "sortBy": "SortName", "limit": 100_000, "fields": "Genres", "enableTotalRecordCount": false, "enableImageTypes": "Primary", "imageTypeLimit": 1], every: true) }
     public static func item(_ id: String) async throws -> Item { let l: [Item]; do { l = try await list("/Items/\(id)", ["userId": me], every: true) } catch let e as Pages.Missing { guard let i = try await Kept.one(id) else { throw e }; return i }
