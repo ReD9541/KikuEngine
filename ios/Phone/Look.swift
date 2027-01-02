@@ -39,7 +39,7 @@ extension Look {
     var knob: Color { light ? accent : text }
     var knobInk: Color { light ? onAccent : bg }
     /// The theme in the brightness you chose.
-    var now: Look { let s = Prefs.shared; return s.tone == "night" || s.tone == "auto" && s.phoneDark ? NIGHT.first { $0.id == id } ?? self : self }
+    var now: Look { let s = Prefs.shared; return s.tone == "night" || s.tone == "auto" && (s.fullArt ? s.coverDark ?? s.phoneDark : s.phoneDark) ? NIGHT.first { $0.id == id } ?? self : self }
 }
 /// A cherry blossom, five petals round the middle.
 struct Blossom: Shape {

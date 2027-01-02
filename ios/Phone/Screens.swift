@@ -275,5 +275,5 @@ struct LooksView: View { let ui = Ui.shared
             ForEach([("auto", "Auto"), ("day", "Day"), ("night", "Night")], id: \.0) { id, name in let on = fixed ? id == "night" : Prefs.shared.tone == id
                 Button { withAnimation { Prefs.shared.tone = id } } label: { Text(name).font(.k(13, .bold)).foregroundStyle(on ? L.onAccent : L.sub).padding(.horizontal, 14).frame(minHeight: 44).background(on ? L.accent : L.high, in: Capsule()) }.buttonStyle(.plain).disabled(fixed).accessibilityAddTraits(on ? .isSelected : []) }
         }.padding(.horizontal, 14).padding(.vertical, 8).panel().padding(.horizontal, 16).padding(.vertical, 7)
-        Text(fixed ? "Contract is always night." : "Auto follows your \(PAD ? "iPad" : "iPhone")'s dark mode.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 20).padding(.vertical, 8) } } }
+        Text(fixed ? "Contract is always night." : PAD ? "Auto follows your iPad's dark mode." : Prefs.shared.fullArt ? "Auto follows the playing cover: light for a pale one, dark for a dark one. With nothing playing, your iPhone's dark mode." : "Auto follows your iPhone's dark mode.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 20).padding(.vertical, 8) } } }
 #endif
