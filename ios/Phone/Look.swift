@@ -122,7 +122,7 @@ extension Covers {
     static func tint(_ i: Item?) async -> Color {
         guard let i, let id = i.imageId else { return Color(hex: 0x2A2A2A) }; if let t = tints[id] { return t }
         guard let g = await load(i, 240)?.cgImage else { return Color(hex: 0x2A2A2A) }
-        let (h, sat, _) = strongest(g); let t = Color(hue: h, saturation: min(0.6, sat), brightness: 0.38); tints[id] = t; return t
+        let (h, sat) = strongest(g); let t = Color(hue: h, saturation: min(0.6, sat), brightness: 0.38); tints[id] = t; return t
     }
     /// A picture shrunk to `side` dots each way, as red, green, blue and an unused byte.
     private static func dots(_ g: CGImage, _ side: Int) -> [UInt8] {
@@ -130,15 +130,15 @@ extension Covers {
         CGContext(data: &px, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(g, in: CGRect(x: 0, y: 0, width: side, height: side))
         return px
     }
-    /// The hue and saturation that stand out most in a cover, and how much colour it has at all: almost none for black, white and grey.
-    private static func strongest(_ g: CGImage) -> (Double, Double, Double) {
+    /// The hue and saturation that stand out most in a cover.
+    private static func strongest(_ g: CGImage) -> (Double, Double) {
         let px = dots(g, 24); var x = 0.0, y = 0.0, sat = 0.0, w = 0.0
         for n in stride(from: 0, to: px.count, by: 4) {
             var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0
             UIColor(red: CGFloat(px[n]) / 255, green: CGFloat(px[n + 1]) / 255, blue: CGFloat(px[n + 2]) / 255, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: nil)
             let k = s * b + 0.001; x += cos(h * 2 * .pi) * k; y += sin(h * 2 * .pi) * k; sat += s * k; w += k
         }
-        let h = atan2(y, x) / (2 * .pi); return (h < 0 ? h + 1 : h, sat / w, (w - 0.576) / 576) // 576 dots, each counted with 0.001 extra.
+        let h = atan2(y, x) / (2 * .pi); return (h < 0 ? h + 1 : h, sat / w)
     }
     private static var colourings: [String: CoverColours] = [:]
     static func colours(_ i: Item) async -> CoverColours? {
@@ -147,9 +147,8 @@ extension Covers {
         // A strip along an edge shrunk to one dot is the colour the page has to carry on with.
         func edge(_ from: Double) -> RGB? { g.cropping(to: CGRect(x: 0, y: Double(g.height) * from, width: Double(g.width), height: Double(g.height) * 0.06)).map { let p = dots($0, 1); return RGB(Double(p[0]) / 255, Double(p[1]) / 255, Double(p[2]) / 255) } }
         guard let top = edge(0), let bottom = edge(0.94) else { return nil }
-        let (h, sat, colour) = strongest(g); var r: CGFloat = 0, gr: CGFloat = 0, b: CGFloat = 0
-        UIColor(hue: h, saturation: sat < 0.12 || colour < 0.03 ? 0 : min(0.65, sat), brightness: 1, alpha: 1).getRed(&r, green: &gr, blue: &b, alpha: nil)
-        let c = CoverColours(top: top, bottom: bottom, vivid: RGB(r, gr, b)); colourings[id] = c; return c
+        let px = dots(g, 24), all = stride(from: 0, to: px.count, by: 4).map { RGB(Double(px[$0]) / 255, Double(px[$0 + 1]) / 255, Double(px[$0 + 2]) / 255) }
+        let c = CoverColours(top: top, bottom: bottom, vivid: CoverColours.strongest(all)); colourings[id] = c; return c
     }
 }
 extension Color { init(_ c: RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b) } }

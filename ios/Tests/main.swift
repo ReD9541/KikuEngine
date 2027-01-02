@@ -32,4 +32,14 @@ for top in shades { for bottom in shades { for vivid in shades {
     precondition(c.ink.contrast(c.bottom) >= 5.9 && c.sub.contrast(card) >= 4.5 && c.accent.contrast(card) >= 4.5, "unreadable on \(bottom)")
     precondition((c.topLight ? RGB.black : .white).contrast(c.top) >= 5.9, "unreadable top \(top)")
 } } }
+let red = RGB(0.9, 0.1, 0.1), blue = RGB(0.1, 0.2, 0.9)
+let most = CoverColours.strongest([RGB](repeating: red, count: 6) + [RGB](repeating: blue, count: 4) + [RGB](repeating: .black, count: 20))
+precondition(most.r > most.b + 0.3, "red beside blue stays red")
+precondition(CoverColours.strongest([.black, .white, RGB(0.5, 0.5, 0.5)]).chroma == 0, "a grey cover has no colour")
+for edge in [RGB.black, .white, RGB(0.5, 0.5, 0.5)] {
+    let c = CoverColours(top: edge, bottom: edge, vivid: most)
+    precondition(c.top.chroma >= 0.1 && c.bottom.chroma >= 0.1 && c.bottom.r > c.bottom.b, "a plain edge takes the cover's colour \(edge) \(c.bottom)")
+    precondition(CoverColours(top: edge, bottom: edge, vivid: .white).bottom.chroma == 0, "black and white covers stay so")
+}
+precondition(CoverColours(top: blue, bottom: blue, vivid: most).bottom.b > 0.3, "a coloured edge is kept")
 print("cover colours ok")
