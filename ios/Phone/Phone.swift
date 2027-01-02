@@ -132,11 +132,10 @@ struct MiniBar: View { var color = Color.white; let play = Deck.shared
         GeometryReader { g in color.opacity(0.28).overlay(alignment: .leading) { color.frame(width: g.size.width * at) } }.frame(height: 2).animation(play.playing ? .linear(duration: 0.5) : nil, value: at).geometryGroup() }
 }
 
-/// What's playing, with the four places underneath.
-struct Dock: View {
-    let ui = Ui.shared, play = Deck.shared
-    private func mini(_ now: Item, _ look: Look?) -> some View { Tinted(item: now) { tint in
-        let K = look ?? L, ink = look?.text ?? .white
+/// The small play strip.
+private struct Strip: View { let now: Item, tint: Color; let ui = Ui.shared, play = Deck.shared
+    var body: some View {
+        let look = ui.coverLook, K = look ?? L, ink = look?.text ?? .white
         let r = K.trim != nil ? 12.0 : K.light ? 16 : 8
         HStack(spacing: 0) {
             Button { ui.cover("Player") } label: { HStack(spacing: 10) { Cover(item: now, px: 160, corner: 4).frame(width: 40); VStack(alignment: .leading, spacing: 1) { let away = Connect.shared.remote, out = Playback.shared.output, place = away?.name ?? out?.name; if place != nil { Marquee(text: "\(now.name) • \(now.artist)", font: .k(14)).marked(now.id, ink) } else { Marquee(text: now.name, font: .k(14)) }; if let place { HStack(spacing: 5) { Ic(away != nil ? "cast" : out!.icon, 13); Text(place).font(.k(13, .bold)) }.foregroundStyle(K.miniAccent) } else { Text(now.artist).font(.k(13)).opacity(0.8).marked(now.id, ink.opacity(0.8)) } }.lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Open player, \(now.name), \(now.artist)" + (Asian.marked.contains(now.id) ? ", Explicit" : "") + (Connect.shared.remote.map { ", playing on \($0.name)" } ?? ""))
@@ -148,10 +147,15 @@ struct Dock: View {
             .overlay(alignment: .top) { if let t = K.trim { t.frame(height: 2) } }
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: K.trim != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: K.trim != nil ? 0 : r)).overlay { if look != nil { UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: r).strokeBorder(ink.opacity(0.18)) } }.padding(.horizontal, 8)
             .environment(\.coverLook, look)
-    } }
+    }
+}
+
+/// What's playing, with the four places underneath.
+struct Dock: View {
+    let ui = Ui.shared, play = Deck.shared
     var body: some View {
         VStack(spacing: 4) {
-            if let now = play.current { mini(now, ui.coverLook).frame(maxWidth: ui.wide ? 760 : .infinity) }
+            if let now = play.current { Tinted(item: now) { Strip(now: now, tint: $0) }.frame(maxWidth: ui.wide ? 760 : .infinity) }
             if !ui.wide { HStack(spacing: 0) { ForEach([("Home", "Home", "home"), ("Search", "Search", "search"), ("Library", "Library", "library"), ("", "Create", "plus")], id: \.1) { t, name, icon in let on = ui.tab == t
                 Button { if t.isEmpty { ui.sheet = Sheet(kind: "Create") } else { ui.go(t) } } label: { VStack(spacing: 4) { Ic(on ? icon + "On" : icon, 21).frame(height: 24); Text(name).font(.system(size: 11, weight: on ? .bold : .medium)) }.foregroundStyle(on ? L.text : L.sub).frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             } } }
