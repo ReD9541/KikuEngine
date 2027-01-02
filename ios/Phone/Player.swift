@@ -45,8 +45,10 @@ struct PlayerView: View { @Themed var L; private var away: Device? { Connect.sha
             .pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
         rest(now, soft)
     }
-    @ViewBuilder private func rest(_ now: Item, _ soft: Color) -> some View {
-        title(now, soft); SeekBar(sub: soft).padding(.horizontal, 24).padding(.vertical, 4); Controls().onGeometryChange(for: Double.self) { $0.frame(in: .named("player")).maxY } action: { end = $0 }; tools
+    /// `spread` shares any room left over between the rows.
+    @ViewBuilder private func rest(_ now: Item, _ soft: Color, spread: Bool = false) -> some View {
+        title(now, soft); SeekBar(sub: soft).padding(.horizontal, 24).padding(.vertical, 4); if spread { Spacer(minLength: 0) }
+        Controls().onGeometryChange(for: Double.self) { $0.frame(in: .named("player")).maxY } action: { end = $0 }; if spread { Spacer(minLength: 0) }; tools
     }
     var body: some View { if let now = play.current { let soft = cast == nil ? L.text.opacity(0.8) : L.sub
         Tinted(item: now) { tint in let mid = L.mid
@@ -55,9 +57,12 @@ struct PlayerView: View { @Themed var L; private var away: Device? { Connect.sha
                 if two { VStack(spacing: 0) { top(now); Spacer(minLength: 0); song(now, soft, min(460, g.size.height * 0.5)); Spacer(minLength: 0) }.frame(width: g.size.width * 0.5) }
                 ScrollView { VStack(spacing: 0) {
                 if two { Color.clear.frame(height: 44) }
-                else if Prefs.shared.fullArt, !ui.wide { VStack(spacing: 0) { top(now); Spacer(minLength: 0); WideCover(item: now).pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
+                else if Prefs.shared.fullArt, !ui.wide { let foot = g.safeAreaInsets.bottom // The first screen reaches the very bottom, so no card peeks up beside the home line.
+                    VStack(spacing: 0) { top(now); WideCover(item: now).pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("front")) } action: { art = $0 }
-                    Spacer(minLength: 12); rest(now, soft) }.padding(.bottom, 6).frame(minHeight: g.size.height).coordinateSpace(.named("front"))
+                        // A short phone has no room for the whole cover and the controls, so the title sits on the part that fades away.
+                        .padding(.bottom, -max(0, 310 - (g.size.height - g.size.width)))
+                    Spacer(minLength: 0); rest(now, soft, spread: true) }.padding(.bottom, max(0, foot - 14)).frame(minHeight: g.size.height + foot - 14) /* 14 is the gap above the lyrics card. */.coordinateSpace(.named("front"))
                     // The top colour turns into the bottom one behind the cover, clear of the parts of it that fade into them.
                     .background { if let c = cast { GeometryReader { p in LinearGradient(colors: [Color(c.top), L.bg], startPoint: UnitPoint(x: 0.5, y: (art.minY + art.height * 0.1) / max(1, p.size.height)), endPoint: UnitPoint(x: 0.5, y: (art.maxY - art.height * 0.14) / max(1, p.size.height))) } } } }
                 else { top(now); song(now, soft, min(ui.wide ? 560 : 420, g.size.height * 0.5)) }
