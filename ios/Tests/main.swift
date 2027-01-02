@@ -23,6 +23,12 @@ check("settings ignore junk", newer(#"{"home":[123,200],"level":[1,200],"crossfa
 check("crossfade stays within range", newer(#"{"crossfade":[99,200]}"#) == ["crossfade": .init(value: 12, at: 200)])
 let whole = ["a", "hidden", "b", "c"]
 check("a moved song lands next to what is shown around it", placeIn(whole, ["c", "a", "b"], 0) == 0 && placeIn(whole, ["a", "c", "b"], 1) == 1 && placeIn(whole, ["b", "c", "a"], 2) == 3 && placeIn(["hidden", "a", "b"], ["b", "a"], 0) == 1)
+let ranks = Array(0..<24)
+check("the mixes are others the next day", (0..<60).allSatisfy { Set(daily(ranks, $0, 4)).isDisjoint(with: daily(ranks, $0 + 1, 4)) })
+check("everyone you play most gets a turn", Set((0..<6).flatMap { daily(ranks, $0, 4) }) == Set(ranks))
+check("never the same one twice in a day", (5...24).allSatisfy { n in (0..<n).allSatisfy { Set(daily(Array(0..<n), 20_000 + $0, 4)).count == 4 } })
+check("a short list still changes", (5...7).allSatisfy { Set(daily(Array(0..<$0), 10, 4)) != Set(daily(Array(0..<$0), 11, 4)) })
+check("with four or fewer all are shown", daily([1, 2], 7, 4) == [1, 2] && daily([Int](), 7, 4).isEmpty)
 if bad > 0 { fatalError("\(bad) failed") }
 
 // Colours taken from a cover stay readable, whatever the cover: pale, black, one flat colour, grey, or pale above dark.

@@ -88,9 +88,19 @@ struct OfflineHome: View { let retry: () -> Void; let ui = Ui.shared, down = Dow
 private let GENRE: [UInt] = [0xA8321F, 0x4A3AA8, 0x1D5F78, 0x8A5A12, 0x2F6B3C, 0x8C2A63, 0x4F5B66, 0xA83B48]
 @MainActor private var genreOrder: [String: Int] = [:]
 @MainActor func genreColor(_ n: String) -> Color { let i = genreOrder[n] ?? genreOrder.count; genreOrder[n] = i; return Color(hex: GENRE[i % GENRE.count]) }
+/// A record from your own library, half out of its sleeve, on the genre's colour. Another record each day.
 private struct GenreTile: View { let item: Item; @State private var art: Item?
-    var body: some View { Button { Ui.shared.open(item) } label: { genreColor(item.name).frame(height: 96).overlay(alignment: .bottomTrailing) { if let art { Cover(item: art, px: 180, corner: 4).frame(width: 66).rotationEffect(.degrees(24)).offset(x: 14, y: 8) } }.overlay(alignment: .topLeading) { Text(item.name).font(.k(16, .heavy)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading).padding(12).padding(.trailing, 40) }.clipShape(.rect(cornerRadius: 6)).contentShape(Rectangle()) }.buttonStyle(.plain)
-        .task { if art == nil { art = try? await Pages.keptOr { try await Api.items("MusicAlbum", limit: 1, genre: item.id) }.first } } } }
+    var body: some View { let c = genreColor(item.name)
+        Button { Ui.shared.open(item) } label: { LinearGradient(colors: [c.blend(.white, 0.14), c.blend(.black, 0.38)], startPoint: .topLeading, endPoint: .bottomTrailing).frame(height: 112)
+            .overlay(alignment: .bottomTrailing) { if let art { ZStack {
+                Circle().fill(Color(hex: 0x111111)).overlay { ForEach([4.0, 10, 16], id: \.self) { Circle().strokeBorder(.white.opacity(0.13), lineWidth: 0.5).padding($0) } }.overlay { Cover(item: art, px: 180, corner: 0).frame(width: 26).clipShape(.circle) }.overlay { Circle().fill(.black).frame(width: 4) }.frame(width: 72).offset(x: -24)
+                Cover(item: art, px: 360, corner: 3).frame(width: 76).shadow(color: .black.opacity(0.5), radius: 6, x: -3, y: 3)
+            }.rotationEffect(.degrees(9)).offset(x: 8, y: 10).accessibilityHidden(true) } }
+            .overlay(alignment: .topLeading) { Text(item.name).font(.k(16, .heavy)).foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3, y: 1).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading).padding(12).padding(.trailing, 28) }
+            .clipShape(.rect(cornerRadius: 6)).contentShape(Rectangle()) }.buttonStyle(.plain)
+        .task(id: Mixes.today) { if let l = try? await Pages.keptOr({ try await Api.items("MusicAlbum", limit: 30, genre: item.id) }), !l.isEmpty { art = l[Mixes.today % l.count] } } } }
+/// The genres you play most come first. Colours are handed out by name before that, so a genre keeps its own.
+@MainActor private func byPlays(_ g: [Item]) -> [Item] { for i in g { _ = genreColor(i.name) }; let n = Mixes.shared.genrePlays; return g.sorted { (n[$0.name] ?? 0, $1.name) > (n[$1.name] ?? 0, $0.name) } }
 
 private struct Found { let artists: [Item], albums: [Item], lists: [Item], songs: [Item]
     func rows(_ only: String) -> [Item] { switch only { case "Songs": songs; case "Artists": artists; case "Albums": albums; case "Playlists": lists
@@ -110,7 +120,7 @@ struct SearchView: View { let ui = Ui.shared; @State private var typing = false;
     } else {
         TabTop(title: "Search") {}
         Button { typing = true } label: { HStack(spacing: 10) { Ic("search", 19); Text("What do you want to listen to?").font(.k(16, .semibold)); Spacer() }.foregroundStyle(Color(hex: 0x4A4A4A)).padding(.horizontal, 12).frame(minHeight: 48).background(.white, in: .rect(cornerRadius: 6)).overlay { if L.light { RoundedRectangle(cornerRadius: 6).strokeBorder(L.track) } } }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8)
-        Scroll { Load(key: ui.version) { _ in try await Api.genres() } show: { g in H2(text: "Browse your genres", top: 16); LazyVGrid(columns: Array(repeating: GridItem(spacing: 14), count: ui.wide ? 4 : 2), spacing: 14) { ForEach(g) { GenreTile(item: $0) } }.padding(.horizontal, 16) } }
+        Scroll { Load(key: ui.version) { _ in try await Api.genres() } show: { g in H2(text: "Browse your genres", top: 16); LazyVGrid(columns: Array(repeating: GridItem(spacing: 14), count: ui.wide ? 4 : 2), spacing: 14) { ForEach(byPlays(g)) { GenreTile(item: $0) } }.padding(.horizontal, 16) } }
     } } }
 }
 

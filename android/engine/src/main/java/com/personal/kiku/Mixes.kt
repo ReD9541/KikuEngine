@@ -29,8 +29,9 @@ object Mixes {
     internal fun reset() { made.clear(); saved = load() }
     private val one = Mutex(); private val made = java.util.concurrent.ConcurrentHashMap<String, List<Item>>()
 
-    private val owner get() = "1|${Store.userId}|"
+    private val owner get() = "2|${Store.userId}|"
     private val day get() = java.time.LocalDate.now().let { "${it.year}-${it.monthValue}-${it.dayOfMonth}" }
+    val today get() = java.time.LocalDate.now().toEpochDay().toInt()
     val list: List<Item> get() = saved.let { if (it.key.startsWith(owner)) Asian.keep(it.list) else emptyList() }
     /** The mix as it is today, for one you opened on an earlier day. */
     fun fresh(i: Item): Item { val s = saved; if (i.type != "Mix" || !i.id.startsWith("mix:") || !s.key.startsWith(owner)) return i; return s.list.find { it.id == i.id } ?: i.copy(artist = names(s.with[i.id.drop(4)].orEmpty())) }
@@ -43,15 +44,15 @@ object Mixes {
         val key = owner + day + Asian.stamp; if (saved.key == key) return@withLock
         val songs = Api.played()
         val lists = Api.items("Playlist", limit = 100).filter { it.count in 2..200 }.chunked(6).flatMap { six -> coroutineScope { six.map { async { Api.playlistSongs(it.id) } }.awaitAll() } }
-        val (with, best) = withContext(Dispatchers.Default) { match(songs, lists) }
+        val (with, best) = withContext(Dispatchers.Default) { match(songs, lists, today) }
         // One at a time, because the server leaves some artists out when asked for several.
         val list = best.map { Api.item(it) }.map { a -> val s = songs.first { it.artistId == a.id }; Item("mix:${a.id}", "${a.name} mix", "Mix", names(with.getValue(a.id)), imageId = a.imageId ?: s.imageId, tag = if (a.imageId != null) a.tag else s.tag) }
         if (!key.startsWith(owner)) return@withLock
         Saved(key, list, with).let { made.clear(); saved = it; Store.put("mixes", write(it)) }
     }
 
-    /** The artists that go with each artist, and the four to make mixes for. */
-    fun match(songs: List<Item>, lists: List<List<Item>>): Pair<Map<String, List<Friend>>, List<String>> {
+    /** The artists that go with each artist, and the four to make mixes for on that day, taken in turn from the ones you play most. */
+    fun match(songs: List<Item>, lists: List<List<Item>>, day: Int): Pair<Map<String, List<Friend>>, List<String>> {
         val by = songs.filter { it.artistId != null && !it.artist.startsWith("various", true) }.groupBy { it.artistId!! }
         val plays = by.mapValues { e -> e.value.sumOf { it.plays } }; val name = by.mapValues { it.value[0].main }
         val words = by.mapValues { e -> e.value.map { words(it.genres) }.filter { it.isNotEmpty() } }.filterValues { it.isNotEmpty() }
@@ -70,8 +71,10 @@ object Mixes {
             }.sortedWith(compareByDescending<Pair<Double, String>> { it.first }.thenBy { it.second }).take(3)
             if (top.isEmpty()) null else a to top.map { Friend(it.second, name.getValue(it.second)) }
         }.toMap()
-        return out to by.keys.filter { it in out && by.getValue(it).size >= 5 }.sortedWith(compareByDescending<String> { plays.getValue(it) }.thenBy { it }).take(4)
+        return out to daily(by.keys.filter { it in out && by.getValue(it).size >= 5 }.sortedWith(compareByDescending<String> { plays.getValue(it) }.thenBy { it }).take(24), day, 4)
     }
+    /** `n` of a ranked list for one day: spread from top to bottom, and moved one place on the next day. */
+    fun <T> daily(l: List<T>, day: Int, n: Int): List<T> = if (l.size <= n) l else List(n) { l[(day + it * l.size / n) % l.size] }
     /** Genre tags come written in many ways, so "Hip-Hop", "Rap" and "Hip Hop" count as one. */
     fun words(g: List<String>): Set<String> = buildSet { for (r in g) { val t = r.lowercase().replace('-', ' ').replace('/', ' ').trim()
         when { t in listOf("", "b", "other", "unknown", "music", "asian music", "misc") -> {}
