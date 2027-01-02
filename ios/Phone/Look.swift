@@ -32,8 +32,8 @@ private let NIGHT = [
          mini: Color(hex: 0x2A2D31), miniAccent: Color(hex: 0x9DB7D6), hue: Color(hex: 0x34445A), lyrics: Color(hex: 0x34445A), liked: Color(hex: 0x4F6F97), likedTop: Color(hex: 0x34445A), line: Color(hex: 0x8B9097), track: Color(hex: 0x3A3E44), danger: Color(hex: 0xFF8A80), mid: Color(hex: 0x1F2732)),
 ]
 /// The look you chose in Settings. Reading it in a page redraws that page when it changes.
-/// With the full-width cover on and Appearance on Auto (Contract has no choice to make), every page takes the playing cover's colours.
-public var L: Look { let own = chosenLook; return own.id == "contract" || Prefs.shared.tone == "auto" ? MainActor.assumeIsolated { Ui.shared.coverLook } ?? own : own }
+/// Neutral, with the full-width cover on and Appearance on Auto, takes the playing cover's colours on every page. Contract and Haruki are their own colours.
+public var L: Look { let own = chosenLook; return own.id == "neutral" && Prefs.shared.tone == "auto" ? MainActor.assumeIsolated { Ui.shared.coverLook } ?? own : own }
 /// The theme in its own colours.
 var chosenLook: Look { (LOOKS.first { $0.id == Prefs.shared.lookId } ?? LOOKS[0]).now }
 
