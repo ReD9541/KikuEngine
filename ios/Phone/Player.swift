@@ -13,23 +13,26 @@ struct BigPlay: View { let size: Double, bg: Color, fg: Color; let play = Deck.s
     var body: some View { Button { play.toggle() } label: { ZStack { Circle().fill(bg); if play.buffering { ProgressView().tint(fg) } else { Ic(play.playing ? "pause" : "play", size * 0.42).foregroundStyle(fg) } }.frame(width: size, height: size) }.buttonStyle(.plain).accessibilityLabel(play.buffering ? "Loading" : play.playing ? "Pause" : "Play") } }
 @MainActor private var looping: String { let l = Deck.shared.loop; return l == .one ? "Repeating this song" : l == .all ? "Repeating everything" : "Repeat is off" }
 @MainActor private var timing: Bool { Deck.shared.sleepAt != nil || Deck.shared.sleepAfterSong }
-struct Controls: View { let play = Deck.shared, ui = Ui.shared
+struct Controls: View { @Themed var L; let play = Deck.shared, ui = Ui.shared
     var body: some View { let off = L.light ? L.sub : L.text; HStack {
         ShuffleBtn(on: play.shuffle, label: play.shuffle ? "Shuffle is on" : "Shuffle is off", off: off, size: 22) { play.toggleShuffle() }; Spacer()
         Btn(icon: "previous", label: "Previous", tint: L.knob, size: 29) { play.prev() }; Spacer(); BigPlay(size: 64, bg: L.knob, fg: L.knobInk); Spacer(); Btn(icon: "next", label: "Next", tint: L.knob, size: 29) { play.next() }; Spacer()
         ShuffleBtn(on: timing, label: timing ? "Sleep timer is on" : "Sleep timer", off: off, size: 22, icon: "timer") { ui.sheet = Sheet(kind: "Sleep") }
     }.padding(.horizontal, 14).padding(.vertical, 4) } }
 /// The song and its play button, at the top once the player's own controls have scrolled away. Tapping it goes back up to them.
-private struct StuckBar: View { let now: Item, bg: Color, up: () -> Void; let ui = Ui.shared, play = Deck.shared
+private struct StuckBar: View { @Themed var L; let now: Item, bg: Color, up: () -> Void; let ui = Ui.shared, play = Deck.shared
     var body: some View { let ink = L.light ? L.text : Color.white
         VStack(spacing: 0) { HStack(spacing: 0) {
             Button(action: up) { VStack(alignment: .leading, spacing: 1) { Text(now.name).font(.k(16, .medium)); Text(now.artist).font(.k(13)).opacity(0.75).marked(now.id, ink.opacity(0.75)) }.lineLimit(1).foregroundStyle(ink).frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Back to the controls")
             SaveBtn(item: now, tint: ink, size: 21); Btn(icon: play.playing || play.buffering ? "pause" : "play", label: play.playing ? "Pause" : "Play", tint: L.light ? L.accent : ink, size: 24) { play.toggle() } }.padding(.leading, 16).padding(.trailing, 6)
             MiniBar(color: L.light ? L.accent : .white) }.background { bg.ignoresSafeArea(edges: .top) }.pullDown { ui.back() } } }
 
-struct PlayerView: View { private var away: Device? { Connect.shared.remote }; let ui = Ui.shared, play = Deck.shared; @State private var lines: [LyricLine] = []; @State private var linesOf = ""; @State private var end = 9999.0; @State private var stuck = false; @State private var list = Held()
-    private func top(_ now: Item) -> some View { HStack(spacing: 0) { Btn(icon: "down", label: "Close player") { ui.back() }
-        Text(away.map { "Playing on \($0.name)" } ?? (play.source.isEmpty ? "Your library" : play.source)).font(.k(14, .bold)).lineLimit(1).frame(maxWidth: .infinity); Btn(icon: "more", label: "More") { ui.show(now) } }.padding(.horizontal, 6).padding(.vertical, 4).pullDown { ui.back() } }
+struct PlayerView: View { @Themed var L; private var away: Device? { Connect.shared.remote }; let ui = Ui.shared, play = Deck.shared; @State private var lines: [LyricLine] = []; @State private var linesOf = ""; @State private var end = 9999.0; @State private var stuck = false; @State private var list = Held(); @State private var art = CGRect.zero
+    @Environment(\.coverLook) private var painted
+    /// The cover's own colours, when the player is wearing them.
+    private var cast: CoverColours? { painted == nil ? nil : ui.cast }
+    private func top(_ now: Item) -> some View { let ink = cast.map { Color($0.topLight ? .black : .white) } ?? L.text; return HStack(spacing: 0) { Btn(icon: "down", label: "Close player", tint: ink) { ui.back() }
+        Text(away.map { "Playing on \($0.name)" } ?? (play.source.isEmpty ? "Your library" : play.source)).font(.k(14, .bold)).lineLimit(1).frame(maxWidth: .infinity); Btn(icon: "more", label: "More", tint: ink) { ui.show(now) } }.foregroundStyle(ink).padding(.horizontal, 6).padding(.vertical, 4).pullDown { ui.back() } }
     private func title(_ now: Item, _ soft: Color) -> some View { HStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 0) { Marquee(text: now.name, font: .k(24, .heavy)).accessibilityAddTraits(.isHeader); Button { ui.openArtist(now) } label: { Text(now.artist).font(.k(16, .medium)).foregroundStyle(soft).lineLimit(1).padding(.vertical, 3).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Go to artist").marked(now.id, soft) }
         SaveBtn(item: now, size: 25) }.padding(.leading, 24).padding(.trailing, 12) }
@@ -45,7 +48,7 @@ struct PlayerView: View { private var away: Device? { Connect.shared.remote }; l
     @ViewBuilder private func rest(_ now: Item, _ soft: Color) -> some View {
         title(now, soft); SeekBar(sub: soft).padding(.horizontal, 24).padding(.vertical, 4); Controls().onGeometryChange(for: Double.self) { $0.frame(in: .named("player")).maxY } action: { end = $0 }; tools
     }
-    var body: some View { if let now = play.current { let soft = L.text.opacity(0.8)
+    var body: some View { if let now = play.current { let soft = cast == nil ? L.text.opacity(0.8) : L.sub
         Tinted(item: now) { tint in let mid = L.mid
             GeometryReader { g in let two = g.size.width > 900 && g.size.width > g.size.height // On a wide screen the song stays on the left and its words and story scroll on the right.
                 HStack(spacing: 0) {
@@ -53,17 +56,21 @@ struct PlayerView: View { private var away: Device? { Connect.shared.remote }; l
                 ScrollView { VStack(spacing: 0) {
                 if two { Color.clear.frame(height: 44) }
                 else if Prefs.shared.fullArt, !ui.wide { VStack(spacing: 0) { top(now); Spacer(minLength: 0); WideCover(item: now).pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
-                    Spacer(minLength: 12); rest(now, soft) }.padding(.bottom, 6).frame(minHeight: g.size.height) }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("front")) } action: { art = $0 }
+                    Spacer(minLength: 12); rest(now, soft) }.padding(.bottom, 6).frame(minHeight: g.size.height).coordinateSpace(.named("front"))
+                    // The top colour turns into the bottom one behind the cover, clear of the parts of it that fade into them.
+                    .background { if let c = cast { GeometryReader { p in LinearGradient(colors: [Color(c.top), L.bg], startPoint: UnitPoint(x: 0.5, y: (art.minY + art.height * 0.1) / max(1, p.size.height)), endPoint: UnitPoint(x: 0.5, y: (art.maxY - art.height * 0.14) / max(1, p.size.height))) } } } }
                 else { top(now); song(now, soft, min(ui.wide ? 560 : 420, g.size.height * 0.5)) }
                 if Prefs.shared.lyrics, !lines.isEmpty { let l = linesOf == now.id ? lines : [], bg = L.lyrics ?? wordsColor(tint); LyricsCard(lines: l, bg: bg) { ui.openLyrics(now, l, bg) }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ui.slot = $0 }.padding(.horizontal, 16).padding(.top, 14) }
                 if let id = now.artistId { AboutCard(id: id, name: now.main, title: "About the artist"); MoreCard(now: now) }
                 CreditsView(now: now); Color.clear.frame(height: 24)
-            }.readable(680).coordinateSpace(.named("player")).background { ScrollTap(moved: { s in let v = s.contentOffset.y + s.adjustedContentInset.top > end - 60 && !two; if v != stuck { Task { withAnimation(.snappy(duration: 0.18)) { stuck = v } } } },
+            }.readable(680).coordinateSpace(.named("player")).background(cast == nil ? .clear : L.bg).background { ScrollTap(moved: { s in let v = s.contentOffset.y + s.adjustedContentInset.top > end - 60 && !two; if v != stuck { Task { withAnimation(.snappy(duration: 0.18)) { stuck = v } } } },
                 // Pulled well past the top, which the page itself takes before the cover can.
                 released: { s in if s.contentOffset.y + s.adjustedContentInset.top < -70 { ui.back() } }, found: { list.view = $0 }) } }
                 .overlay(alignment: .top) { if stuck, !two { StuckBar(now: now, bg: L.light ? L.hue! : L.mini ?? tint.blend(.black, 0.15)) { if let v = list.view { v.setContentOffset(CGPoint(x: 0, y: -v.adjustedContentInset.top), animated: true) } }.transition(.move(edge: .top).combined(with: .opacity)) } }
                 .scrollIndicators(.hidden).plainEdge()
-                } }.background { LinearGradient(stops: [.init(color: tint, location: 0), .init(color: mid, location: 0.62), .init(color: L.bg, location: 1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
+                } }.background { LinearGradient(stops: cast.map { [.init(color: Color($0.top), location: 0.4), .init(color: L.bg, location: 0.4)] } ?? [.init(color: tint, location: 0), .init(color: mid, location: 0.62), .init(color: L.bg, location: 1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
+                .onChange(of: stuck) { ui.scrolledPast = stuck }.onDisappear { ui.scrolledPast = false }
         }
         // The last song's card stays, emptied, until the new words arrive. Taking it away would make the page shorter, and it would jump.
         .task(id: now.id) { func put(_ l: [LyricLine]) { if !Task.isCancelled { withAnimation(.snappy(duration: 0.3)) { lines = l; linesOf = now.id } } }; put((try? await Api.lyrics(now, first: put)) ?? []) }
@@ -82,7 +89,7 @@ private struct WideCover: View { let item: Item; @State private var block = 0.0;
 }
 /// A scroll view kept without redrawing anything.
 @MainActor final class Held { weak var view: UIScrollView?; var busy: Bool { view.map { $0.isTracking || $0.isDragging || $0.isDecelerating } ?? false } }
-struct LyricsView: View { let close: () -> Void; let ui = Ui.shared, play = Deck.shared
+struct LyricsView: View { @Themed var L; let close: () -> Void; let ui = Ui.shared, play = Deck.shared
     var body: some View { if let now = play.current { Tinted(item: now) { tint in VStack(spacing: 0) {
         LyricsTop(now: now, close: close).pullDown { ui.back() }
         Load { part in try await Api.lyrics(now, first: part) } show: { l in if l.isEmpty { Text("Your server has no lyrics for this song.").font(.k(27, .heavy)).padding(.horizontal, 24).padding(.top, 34).frame(maxWidth: .infinity, alignment: .leading) } else { Words(lines: l) } }.id(now.id).frame(maxHeight: .infinity, alignment: .top)
@@ -92,7 +99,7 @@ struct LyricsView: View { let close: () -> Void; let ui = Ui.shared, play = Deck
 }
 struct LyricsTop: View { let now: Item; let close: () -> Void
     var body: some View { HStack(spacing: 0) { Btn(icon: "down", label: "Close lyrics", tint: .white, run: close); VStack(spacing: 1) { Text(now.name).font(.k(15, .bold)); Text(now.artist).font(.k(13)).marked(now.id, .white) }.lineLimit(1).frame(maxWidth: .infinity); Color.clear.frame(width: 46, height: 1) }.padding(.horizontal, 6).padding(.vertical, 4) } }
-struct LyricsEnd: View { var body: some View { SeekBar(color: .white, sub: .white).padding(.horizontal, 24); BigPlay(size: 62, bg: .white, fg: L.light ? L.accent : Color(hex: 0x0B0B0B)).padding(.vertical, 10) } }
+struct LyricsEnd: View { @Themed var L; var body: some View { SeekBar(color: .white, sub: .white).padding(.horizontal, 24); BigPlay(size: 62, bg: .white, fg: L.light ? L.accent : Color(hex: 0x0B0B0B)).padding(.vertical, 10) } }
 private struct Words: View { let lines: [LyricLine]; private var synced: Bool { lines.contains { $0.ms != nil } }; let play = Deck.shared; @State private var list = Held(); @State private var at = -1
     // Every line is laid out from the start: a lazy list guesses the heights of lines it hasn't drawn, and jumps when it guessed wrong.
     var body: some View { ScrollViewReader { p in ScrollView { VStack(alignment: .leading, spacing: 0) {
@@ -102,7 +109,7 @@ private struct Words: View { let lines: [LyricLine]; private var synced: Bool { 
     } } }.padding(.top, 26).padding(.bottom, 200).background { ScrollTap(found: { list.view = $0 }) } }.scrollIndicators(.hidden).onChange(of: at) { was, _ in if at >= 0, !list.busy { withAnimation(was < 0 ? nil : .smooth(duration: 0.5)) { p.scrollTo(at, anchor: UnitPoint(x: 0, y: 0.3)) } } } }.sings(lines, $at) }
 }
 /// The next few lines, on the player. Only its button opens the lyrics page.
-private struct LyricsCard: View { let lines: [LyricLine], bg: Color; let open: () -> Void; @State private var at = -1
+private struct LyricsCard: View { @Themed var L; let lines: [LyricLine], bg: Color; let open: () -> Void; @State private var at = -1
     private var words: AttributedString { var all = AttributedString(); let said = lines.indices.filter { !lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty }
         // At the end the last five lines stay, so the card never runs empty while the song plays out.
         for (k, n) in said.dropFirst(min(said.firstIndex { $0 >= at } ?? said.count, max(0, said.count - 5))).prefix(5).enumerated() { var t = AttributedString((k == 0 ? "" : "\n") + lines[n].text); t.foregroundColor = .white.opacity(lines[n].ms == nil || n == at ? 1 : DIM); all += t }; return all }
@@ -128,7 +135,7 @@ private enum Row: Identifiable { case head(String), song(Item); var id: AnyHasha
 /// How much of the screen the queue covers when it opens. Pulling it up shows more.
 private let HALF = 0.64
 /// The queue, in a panel over the player.
-struct QueueView: View { let ui = Ui.shared, play = Deck.shared; @State private var drag = Reorder(); @State private var full = false; @State private var dy = 0.0; @GestureState private var held = false
+struct QueueView: View { @Themed var L; let ui = Ui.shared, play = Deck.shared; @State private var drag = Reorder(); @State private var full = false; @State private var dy = 0.0; @GestureState private var held = false
     private var from: String { play.source.isEmpty ? "Your library" : play.source }
     private var rows: [Row] { let mine = play.picked, rest = play.queue.dropFirst(play.index + 1 + mine.count); return (mine.isEmpty ? [] : [.head("Next in queue")] + mine.map { .song($0) }) + (rest.isEmpty ? [] : [.head(Connect.shared.remote == nil && Playback.shared.isSimilar(rest.first) ? SIMILAR : (play.shuffle ? "Shuffling from: " : "Next from: ") + from)] + rest.map { .song($0) }) }
     private func head(_ t: String) -> some View { HStack(spacing: 8) { if t.hasPrefix("Shuffling") { Ic("shuffle", 14) }; Text(t).lineLimit(1).accessibilityAddTraits(.isHeader); Spacer(); if t == "Next in queue", play.picked.contains(where: \.manual) { Button("Clear queue") { play.clearPicked() }.buttonStyle(.plain).font(.k(13, .bold)).frame(minHeight: 44) } }.font(.k(14)).foregroundStyle(L.sub).padding(.horizontal, 16).frame(height: 44) }
@@ -155,13 +162,13 @@ struct QueueView: View { let ui = Ui.shared, play = Deck.shared; @State private 
                 tool("Repeat", play.loop == .one ? "repeatOne" : "repeat", play.loop != .off, looping) { play.cycleLoop() }
                 tool("Timer", "timer", timing, timing ? "Sleep timer is on" : "Sleep timer") { ui.sheet = Sheet(kind: "Sleep") }
             }.padding(.horizontal, 16).padding(.vertical, 8)
-        }.frame(height: min(tall, max(tall * HALF, want))).background { ZStack { bg; if L.light { Scenery(whole: false) } }.clipShape(UnevenRoundedRectangle(topLeadingRadius: r, topTrailingRadius: r)).ignoresSafeArea(edges: .bottom) }
+        }.frame(height: min(tall, max(tall * HALF, want))).background { ZStack { bg; if L.light, ui.coverLook == nil { Scenery(whole: false) } }.clipShape(UnevenRoundedRectangle(topLeadingRadius: r, topTrailingRadius: r)).ignoresSafeArea(edges: .bottom) }
             .offset(y: max(0, tall * HALF - want)).frame(maxHeight: .infinity, alignment: .bottom).accessibilityAction(.escape) { ui.back() }
             .onChange(of: held) { if !held { withAnimation(.snappy(duration: 0.25)) { dy = 0 } } }
     } } } }
 }
 /// Slides a row left to remove it.
-struct Swipe<V: View>: View { let label: String; var bg: Color?; let run: () -> Void; @ViewBuilder let content: V; @State private var x = 0.0
+struct Swipe<V: View>: View { @Themed var L; let label: String; var bg: Color?; let run: () -> Void; @ViewBuilder let content: V; @State private var x = 0.0
     var body: some View { content.background(x < 0 ? bg ?? L.bg : .clear).offset(x: x).background(alignment: .trailing) { if x < 0 { L.danger.opacity(0.25).overlay(alignment: .trailing) { Text(label).font(.k(16, .bold)).padding(.trailing, 20) } } }
         .gesture(DragGesture(minimumDistance: 22).onChanged { g in if abs(g.translation.width) > abs(g.translation.height) || x < 0 { x = min(0, g.translation.width) } }.onEnded { _ in if x < -120 { run() }; withAnimation(.snappy) { x = 0 } }).accessibilityAction(named: label, run) } }
 

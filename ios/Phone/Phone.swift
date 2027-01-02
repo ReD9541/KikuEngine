@@ -14,6 +14,15 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
     static let shared = Ui(); private let music = MusicUi.shared
     var tab = Prefs.shared.startTab; var paths: [String: [Page]] = [:]; var over: [Over] = []; var sheet: Sheet?; var note: String?; var top = 59.0; var foot = 0.0; var dock = 0.0; /// True when there's room for the iPad layout. An iPad sharing its screen with another app gets the phone's.
     var wide = PAD; @ObservationIgnored private var noted = 0
+    /// The colours of the cover that is playing, and whether the player is scrolled to its second bar.
+    var cast: CoverColours?; var scrolledPast = false
+    /// The theme in those colours, for the player and the mini player. Only with the full-width cover on.
+    var coverLook: Look? { Prefs.shared.fullArt && !wide ? cast.map(L.painted) : nil }
+    /// Whether the status bar needs dark text over what is showing.
+    var lightBars: Bool {
+        guard let c = cast, coverLook != nil, over.contains(where: { $0.kind == "Player" }), let kind = over.last?.kind, ["Player", "Queue", "Lyrics"].contains(kind) else { return L.light }
+        return kind == "Lyrics" ? false : scrolledPast ? c.light : c.topLight
+    }
     /// Where the lyrics card is on the player, and a picture of the lyrics page to open out of it.
     @ObservationIgnored var slot = CGRect.zero; @ObservationIgnored var still: UIImage?
     /// How far down the front page has been pulled, and which one. It follows the finger, then goes back up, or closes from right there.
@@ -62,7 +71,7 @@ public struct PhoneMusic: View { @Environment(\.scenePhase) private var phase
     public init() {}
     /// Call it at launch, after `Engine` has been filled in.
     public static func start() { MusicUi.shell = Ui.shared; Engine.changed = { Ui.shared.version += 1 }; Engine.missed = { Ui.shared.missed = true }; Net.shared.start(); Connect.shared.start(); Playback.shared.tallArt = Prefs.shared.fullArt && !PAD }
-    public var body: some View { Group { if Store.shared.token == nil { SignIn() } else { Main() } }.foregroundStyle(L.text).tint(L.accent).preferredColorScheme(L.light ? .light : .dark).background(PhoneDark()).onChange(of: phase, initial: true) { Connect.shared.visible = phase == .active; if phase == .active { Asian.shared.run(); Task { await Kept.refresh() } } }.onChange(of: Store.shared.token) { Asian.shared.run() } }
+    public var body: some View { Group { if Store.shared.token == nil { SignIn() } else { Main() } }.foregroundStyle(L.text).tint(L.accent).preferredColorScheme(Ui.shared.lightBars ? .light : .dark).background(PhoneDark()).onChange(of: Ui.shared.lightBars) { Task { LyricsOver.window?.rootViewController?.setNeedsStatusBarAppearanceUpdate() } }.onChange(of: phase, initial: true) { Connect.shared.visible = phase == .active; if phase == .active { Asian.shared.run(); Task { await Kept.refresh() } } }.onChange(of: Store.shared.token) { Asian.shared.run() } }
 }
 /// Keeps swiping from the left edge as a way back, which iOS turns off when the title bar is hidden.
 extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
@@ -91,7 +100,8 @@ struct Main: View {
                 Group { switch o.kind {
                 case "Player": PlayerView(); case "Lyrics": LyricsOver(id: o.id); case "About": AboutView(who: o.item!); case "Queue": QueueView(); case "NewPlaylist": NewPlaylistView(songs: o.songs); case "AddTo": AddToView(songs: o.songs)
                 case "Edit": EditPlaylistView(list: o.item!, songs: o.songs); default: AddSongsView(list: o.item!)
-                } }.readable(["Player", "Lyrics", "About", "NewPlaylist"].contains(o.kind) ? .infinity : 680).frame(maxWidth: .infinity, maxHeight: .infinity).background { if o.kind != "Lyrics", o.kind != "Queue" { L.bg.ignoresSafeArea() } }
+                } }.readable(["Player", "Lyrics", "About", "NewPlaylist"].contains(o.kind) ? .infinity : 680).frame(maxWidth: .infinity, maxHeight: .infinity).background { if o.kind != "Lyrics", o.kind != "Queue" { (o.kind == "Player" ? ui.coverLook?.bg ?? L.bg : L.bg).ignoresSafeArea() } }
+                    .modifier(Painted(look: ["Player", "Lyrics", "Queue"].contains(o.kind) ? ui.coverLook : nil))
                     .geometryGroup() // Without it, anything that loads while the page slides up is drawn where the page will end up, not where it is.
                     .modifier(Pulled(id: o.id)).transition(.rise).zIndex(Double(n + 1)).accessibilityHidden(n + 1 < ui.over.count)
             }
@@ -100,11 +110,20 @@ struct Main: View {
             if let n = ui.note { Text(n).font(.k(14, .bold)).foregroundStyle(L.bg).frame(maxWidth: ui.wide ? 520 : .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14).background(L.text, in: .rect(cornerRadius: L.light ? 16 : 8)).padding(.horizontal, 8).padding(.bottom, ui.over.isEmpty ? max(0, ui.dock - 24) + 8 : 8).transition(.opacity).zIndex(60).allowsHitTesting(false) }
         }
         .background(L.bg).onGeometryChange(for: [Double].self) { [$0.safeAreaInsets.top, $0.safeAreaInsets.bottom, $0.size.width] } action: { ui.top = $0[0]; if $0[1] < 100 { ui.foot = $0[1] }; if ui.wide != ($0[2] >= 700) { ui.wide = $0[2] >= 700 } }
+        .task(id: "\(play.current?.imageId ?? "")\(Store.shared.online == nil ? "" : "+")") {
+            let c: CoverColours? = if let i = play.current { await Covers.colours(i) } else { nil }
+            if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.6)) { ui.cast = c } } // The last cover's colours stay until the new ones are ready.
+        }
         .task { await Pages.trim(); if await Api.connect() { down.resume(); await MusicUi.shared.checkLikes(); try? await down.syncLiked(); await Kept.refresh() } }.onChange(of: Store.shared.moves) { ui.missed = false; ui.version += 1 }.onChange(of: Store.shared.online != nil) { if Store.shared.online != nil, ui.missed { ui.missed = false; ui.version += 1 } }.onChange(of: ui.tab) { seen.insert(ui.tab) }
         .onChange(of: Playback.shared.error) { if let e = Playback.shared.error { ui.say(e); Playback.shared.error = nil } }.onChange(of: Connect.shared.error) { if let e = Connect.shared.error { ui.say(e); Connect.shared.error = nil } }.onChange(of: down.error) { if let e = down.error { ui.say(e); down.error = nil } }
         .task(id: Connect.shared.remote == nil ? nil : play.current?.id) { if Connect.shared.remote != nil, let i = play.current { await MusicUi.shared.checkLike(i) } }
         .onChange(of: play.current == nil) { if play.current == nil { ui.over.removeAll { ["Player", "Lyrics", "Queue"].contains($0.kind) } } }
     }
+}
+
+/// Repaints a page in the cover's colours, or leaves it in the chosen theme.
+private struct Painted: ViewModifier { let look: Look?
+    func body(content: Content) -> some View { content.foregroundStyle((look ?? L).text).tint((look ?? L).accent).environment(\.coverLook, look) }
 }
 
 /// How far the song is. On its own, so the rest of the bar isn't redrawn twice a second while you scroll.
@@ -116,21 +135,23 @@ struct MiniBar: View { var color = Color.white; let play = Deck.shared
 /// What's playing, with the four places underneath.
 struct Dock: View {
     let ui = Ui.shared, play = Deck.shared
-    private func mini(_ now: Item) -> some View { Tinted(item: now) { tint in
-        let r = L.trim != nil ? 12.0 : L.light ? 16 : 8
+    private func mini(_ now: Item, _ look: Look?) -> some View { Tinted(item: now) { tint in
+        let K = look ?? L, ink = look?.text ?? .white
+        let r = K.trim != nil ? 12.0 : K.light ? 16 : 8
         HStack(spacing: 0) {
-            Button { ui.cover("Player") } label: { HStack(spacing: 10) { Cover(item: now, px: 160, corner: 4).frame(width: 40); VStack(alignment: .leading, spacing: 1) { let away = Connect.shared.remote, out = Playback.shared.output, place = away?.name ?? out?.name; if place != nil { Marquee(text: "\(now.name) • \(now.artist)", font: .k(14)).marked(now.id, .white) } else { Marquee(text: now.name, font: .k(14)) }; if let place { HStack(spacing: 5) { Ic(away != nil ? "cast" : out!.icon, 13); Text(place).font(.k(13, .bold)) }.foregroundStyle(L.miniAccent) } else { Text(now.artist).font(.k(13)).opacity(0.8).marked(now.id, .white.opacity(0.8)) } }.lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Open player, \(now.name), \(now.artist)" + (Asian.marked.contains(now.id) ? ", Explicit" : "") + (Connect.shared.remote.map { ", playing on \($0.name)" } ?? ""))
-            Btn(icon: "cast", label: "Devices", tint: Connect.shared.remote != nil || Playback.shared.output != nil ? L.miniAccent : .white, size: 18) { ui.sheet = Sheet(kind: "Devices") }
-            SaveBtn(item: now, tint: .white, size: 20, on: L.miniAccent)
-            Btn(icon: play.playing || play.buffering ? "pause" : "play", label: play.playing ? "Pause" : "Play", tint: .white, size: 23) { play.toggle() }
-        }.foregroundStyle(.white).padding(.leading, 8).frame(height: 56).background(L.mini ?? tint)
-            .overlay(alignment: .bottomLeading) { MiniBar().padding(.horizontal, 8) }
-            .overlay(alignment: .top) { if let t = L.trim { t.frame(height: 2) } }
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: L.trim != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: L.trim != nil ? 0 : r)).padding(.horizontal, 8)
+            Button { ui.cover("Player") } label: { HStack(spacing: 10) { Cover(item: now, px: 160, corner: 4).frame(width: 40); VStack(alignment: .leading, spacing: 1) { let away = Connect.shared.remote, out = Playback.shared.output, place = away?.name ?? out?.name; if place != nil { Marquee(text: "\(now.name) • \(now.artist)", font: .k(14)).marked(now.id, ink) } else { Marquee(text: now.name, font: .k(14)) }; if let place { HStack(spacing: 5) { Ic(away != nil ? "cast" : out!.icon, 13); Text(place).font(.k(13, .bold)) }.foregroundStyle(K.miniAccent) } else { Text(now.artist).font(.k(13)).opacity(0.8).marked(now.id, ink.opacity(0.8)) } }.lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Open player, \(now.name), \(now.artist)" + (Asian.marked.contains(now.id) ? ", Explicit" : "") + (Connect.shared.remote.map { ", playing on \($0.name)" } ?? ""))
+            Btn(icon: "cast", label: "Devices", tint: Connect.shared.remote != nil || Playback.shared.output != nil ? K.miniAccent : ink, size: 18) { ui.sheet = Sheet(kind: "Devices") }
+            SaveBtn(item: now, tint: ink, size: 20, on: K.miniAccent)
+            Btn(icon: play.playing || play.buffering ? "pause" : "play", label: play.playing ? "Pause" : "Play", tint: ink, size: 23) { play.toggle() }
+        }.foregroundStyle(ink).padding(.leading, 8).frame(height: 56).background(K.mini ?? tint)
+            .overlay(alignment: .bottomLeading) { MiniBar(color: ink).padding(.horizontal, 8) }
+            .overlay(alignment: .top) { if let t = K.trim { t.frame(height: 2) } }
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: K.trim != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: K.trim != nil ? 0 : r)).overlay { if look != nil { UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: r).strokeBorder(ink.opacity(0.18)) } }.padding(.horizontal, 8)
+            .environment(\.coverLook, look)
     } }
     var body: some View {
         VStack(spacing: 4) {
-            if let now = play.current { mini(now).frame(maxWidth: ui.wide ? 760 : .infinity) }
+            if let now = play.current { mini(now, ui.coverLook).frame(maxWidth: ui.wide ? 760 : .infinity) }
             if !ui.wide { HStack(spacing: 0) { ForEach([("Home", "Home", "home"), ("Search", "Search", "search"), ("Library", "Library", "library"), ("", "Create", "plus")], id: \.1) { t, name, icon in let on = ui.tab == t
                 Button { if t.isEmpty { ui.sheet = Sheet(kind: "Create") } else { ui.go(t) } } label: { VStack(spacing: 4) { Ic(on ? icon + "On" : icon, 21).frame(height: 24); Text(name).font(.system(size: 11, weight: on ? .bold : .medium)) }.foregroundStyle(on ? L.text : L.sub).frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             } } }

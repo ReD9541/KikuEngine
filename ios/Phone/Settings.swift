@@ -70,7 +70,7 @@ struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloa
     @ViewBuilder private var display: some View {
         Opt("Theme", L.name) { ui.push("Looks") }
         Opt("Default tab", tab(own.startTab)) { pick("Default tab", own.startTab, ["Home", "Search", "Library"], tab) { own.startTab = $0 } }
-        if !ui.wide { SwitchRow(title: "Full-bleed album artwork", sub: "Extends the cover to the screen edges in the player and, on iOS 26 or later, on the Lock Screen. Off shows the framed cover", on: $own.fullArt) }
+        if !ui.wide { SwitchRow(title: "Full-bleed album artwork", sub: "Extends the cover to the screen edges in the player, takes the player's colours from it and, on iOS 26 or later, fills the Lock Screen. Off shows the framed cover in your theme", on: $own.fullArt) }
         Setting("explicit"); Setting("asian")
         H2(text: "Lyrics", top: 18, size: 17)
         SwitchRow(title: "Lyrics preview in player", sub: "Shows a lyrics card below the playback controls", on: $own.lyrics)

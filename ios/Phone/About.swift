@@ -3,7 +3,7 @@ import KikuMusic
 import SwiftUI
 
 /// The artist's photo and the start of their story, on the player and the artist page. Tapping it opens the whole story.
-struct AboutCard: View { let id: String, called: String; let title: String; @State private var plays: String?; @State private var full: String?; private var name: String { of == id ? full ?? called : called }
+struct AboutCard: View { @Themed var L; let id: String, called: String; let title: String; @State private var plays: String?; @State private var full: String?; private var name: String { of == id ? full ?? called : called }
     init(id: String, name: String, title: String) { self.id = id; called = name; self.title = title }
     let ui = Ui.shared; @State private var about: About?; @State private var of = ""
     private var who: Item { Item(id: id, name: name, type: "Hero", imageId: id) }
