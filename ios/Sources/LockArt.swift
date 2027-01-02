@@ -4,12 +4,13 @@ import MediaPlayer
 import UIKit
 
 /// The cover as iOS 26's tall lock screen artwork. iOS starts the 3:4 picture under the clock, blurs its top and lays the player over
-/// its foot, so the square sits in the middle and is mirrored into both margins. iOS only takes a video, so it is a still one, made when asked for.
+/// its foot, so the square sits in the middle and melts into plain colour taken from its top and bottom edges. iOS only takes a video,
+/// so it is a still one, made when asked for.
 @available(iOS 26, *)
 enum LockArt {
     private nonisolated(unsafe) static var last: (String, MPMediaItemAnimatedArtwork)? // Only `info()` asks, on the main thread.
     static func of(_ i: Item) -> MPMediaItemAnimatedArtwork {
-        let id = "2-\(i.imageId ?? "")-\(i.tag ?? "")" // The number goes up when the picture is composed differently.
+        let id = "4-\(i.imageId ?? "")-\(i.tag ?? "")" // The number goes up when the picture is composed differently.
         if let last, last.0 == id { return last.1 }
         let art = MPMediaItemAnimatedArtwork(artworkID: id, previewImageRequestHandler: { @Sendable _ in await tall(i) }, videoAssetFileURLRequestHandler: { @Sendable _ in await video(i, id) })
         last = (id, art); return art
@@ -18,25 +19,30 @@ enum LockArt {
     private nonisolated static func tall(_ i: Item) async -> UIImage? {
         guard let cover = await Covers.load(i, 1000), cover.size.width > 0, cover.size.height > 0 else { return nil }
         let w = 1080.0, h = 1440.0, format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
-        // The cover shrunk to one dot is its average colour.
-        var dot = [UInt8](repeating: 0, count: 4)
-        dot.withUnsafeMutableBytes { b in
-            guard let c = CGContext(data: b.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let g = cover.cgImage else { return }
-            c.draw(g, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        }
-        let colour = UIColor(red: Double(dot[0]) / 400, green: Double(dot[1]) / 400, blue: Double(dot[2]) / 400, alpha: 1) // darker, for the controls over it
-        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { r in
-            colour.setFill(); r.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            let c = r.cgContext, y = (h - w) / 2, k = max(w / cover.size.width, w / cover.size.height), size = CGSize(width: cover.size.width * k, height: cover.size.height * k)
-            let place = CGRect(x: (w - size.width) / 2, y: y + (w - size.height) / 2, width: size.width, height: size.height)
-            // The cover, then its mirror image above and below.
-            for (band, axis) in [(CGRect(x: 0, y: y, width: w, height: w), nil), (CGRect(x: 0, y: 0, width: w, height: y), y), (CGRect(x: 0, y: y + w, width: w, height: y), y + w)] as [(CGRect, Double?)] {
-                c.saveGState(); c.clip(to: band)
-                if let axis { c.translateBy(x: 0, y: 2 * axis); c.scaleBy(x: 1, y: -1) }
-                cover.draw(in: place); c.restoreGState()
+        // A strip of the cover shrunk to one dot is its average colour there.
+        func colour(_ from: Double, _ light: Double) -> UIColor {
+            var dot = [UInt8](repeating: 0, count: 4)
+            dot.withUnsafeMutableBytes { b in
+                guard let c = CGContext(data: b.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let g = cover.cgImage,
+                      let strip = g.cropping(to: CGRect(x: 0, y: Double(g.height) * from, width: Double(g.width), height: Double(g.height) * 0.015)) else { return }
+                c.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
-            let fade = CGGradient(colorsSpace: nil, colors: [colour.withAlphaComponent(0).cgColor, colour.cgColor] as CFArray, locations: [0, 1])!
-            c.drawLinearGradient(fade, start: CGPoint(x: 0, y: y + w * 0.93), end: CGPoint(x: 0, y: h), options: .drawsAfterEndLocation)
+            return UIColor(red: Double(dot[0]) / 255 * light, green: Double(dot[1]) / 255 * light, blue: Double(dot[2]) / 255 * light, alpha: 1)
+        }
+        let top = colour(0, 1), foot = colour(0.985, 1), dark = colour(0.985, 0.5) // darker at the end, for the controls over it
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { r in
+            let c = r.cgContext, y = (h - w) / 2, k = max(w / cover.size.width, w / cover.size.height), size = CGSize(width: cover.size.width * k, height: cover.size.height * k)
+            top.setFill(); r.fill(CGRect(x: 0, y: 0, width: w, height: h / 2)); foot.setFill(); r.fill(CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+            c.saveGState(); c.clip(to: CGRect(x: 0, y: y, width: w, height: w))
+            cover.draw(in: CGRect(x: (w - size.width) / 2, y: y + (w - size.height) / 2, width: size.width, height: size.height))
+            c.restoreGState()
+            func fade(_ a: UIColor, _ b: UIColor, _ from: Double, _ to: Double) {
+                let g = CGGradient(colorsSpace: nil, colors: [a.cgColor, b.cgColor] as CFArray, locations: [0, 1])!
+                c.drawLinearGradient(g, start: CGPoint(x: 0, y: from), end: CGPoint(x: 0, y: to), options: [])
+            }
+            fade(top, top.withAlphaComponent(0), y, y + w * 0.07)
+            fade(foot.withAlphaComponent(0), foot, y + w * 0.93, y + w)
+            fade(foot, dark, y + w, h)
         }
     }
 
