@@ -21,15 +21,15 @@ private func tab(_ t: String) -> String { t }
 @MainActor private func pick<T: Equatable>(_ title: String, _ now: T, _ of: [T], _ name: (T) -> String, _ set: @escaping (T) -> Void) { Ui.shared.sheet = Sheet(kind: "Pick", title: title, options: of.map { v in Choice(id: name(v), on: v == now) { set(v) } }) }
 
 /// The groups of settings, each with its own page.
-private let GROUPS = [("Account", "account", "Username • Your server"), ("Content and display", "note", "Look • Asian songs • Lyrics"), ("Privacy and social", "lock", "Private session • Recently opened"), ("Playback", "volume", "Gapless playback • Autoplay"),
-    ("Apps and devices", "cast", "Share stream • Remote control"), ("Data-saving and offline", "download", "Data saver • Downloads on Wi-Fi only"), ("Media quality", "bars", "Wi-Fi streaming quality • Mobile data quality"), ("About", "info", "Version • Sources")]
+private let GROUPS = [("Account", "account", "Username • Server"), ("Content and display", "note", "Theme • Content filters • Lyrics"), ("Privacy and social", "lock", "Private session • History"), ("Playback", "volume", "Crossfade • Gapless • Autoplay"),
+    ("Apps and devices", "cast", "Stream sharing • Remote control"), ("Data-saving and offline", "download", "Data saver • Downloads"), ("Media quality", "bars", "Streaming bitrate: Wi-Fi and mobile"), ("About", "info", "Version • Data sources")]
 /// Every setting with the page it is on, for the search. The last part holds other words people look for.
-private let ALL = [("Your library", "Account", "songs albums artists count"), ("Look for new music", "Account", "scan server refresh"), ("Addresses", "Account", "server url home out"), ("Log out", "Account", "sign out"),
-    ("Look", "Content and display", "theme colour haruki contract neutral dark light day night brightness"), ("Explicit songs", "Content and display", "clean swearing lyrics"), ("Exclude Asian songs", "Content and display", "japanese korean chinese language"), ("Open Kiku on", "Content and display", "start page tab"), ("Show lyrics on the player", "Content and display", "words"), ("Keep the screen on for lyrics", "Content and display", "awake words"),
+private let ALL = [("Library", "Account", "songs albums artists count"), ("Rescan library", "Account", "scan server refresh"), ("Server addresses", "Account", "server url home out"), ("Log out", "Account", "sign out"),
+    ("Theme", "Content and display", "look colour haruki contract neutral dark light day night brightness"), ("Explicit content", "Content and display", "clean swearing lyrics"), ("Exclude Asian-language songs", "Content and display", "japanese korean chinese language"), ("Default tab", "Content and display", "start page open"), ("Full-bleed album artwork", "Content and display", "cover art player picture"), ("Lyrics preview in player", "Content and display", "words"), ("Keep screen awake on lyrics", "Content and display", "awake words"),
     ("Private session", "Privacy and social", "listening history hidden"), ("Clear recently opened", "Privacy and social", "history"),
-    ("Crossfade", "Playback", "overlap fade"), ("Gapless playback", "Playback", "albums"), ("Normalise volume", "Playback", "even loud quiet level"), ("Autoplay", "Playback", "similar songs endless"),
-    ("This \(ME)'s name", "Apps and devices", "device"), ("Share stream", "Apps and devices", "sync together separate own different music"), ("Let other devices play here", "Apps and devices", "remote control connect"),
-    ("Data saver", "Data-saving and offline", "mobile cellular"), ("Download on Wi-Fi only", "Data-saving and offline", "cellular mobile offline"), ("Download songs you like", "Data-saving and offline", "liked offline"), ("Downloads", "Data-saving and offline", "storage space remove offline"), ("Saved pages and covers", "Data-saving and offline", "cache storage space clear"),
+    ("Crossfade", "Playback", "overlap fade"), ("Gapless playback", "Playback", "albums"), ("Volume normalisation", "Playback", "even loud quiet level"), ("Autoplay", "Playback", "similar songs endless"),
+    ("Device name", "Apps and devices", "device"), ("Share stream", "Apps and devices", "sync together separate own different music"), ("Allow remote control", "Apps and devices", "remote control connect"),
+    ("Data saver", "Data-saving and offline", "mobile cellular"), ("Download over Wi-Fi only", "Data-saving and offline", "cellular mobile offline"), ("Download liked songs", "Data-saving and offline", "liked offline"), ("Downloads", "Data-saving and offline", "storage space remove offline"), ("Cached pages and artwork", "Data-saving and offline", "cache storage space clear"),
     ("Wi-Fi streaming quality", "Media quality", "kbps bitrate sound"), ("Mobile data quality", "Media quality", "kbps bitrate sound cellular"), ("Version", "About", "kiku")]
 
 /// The bar on top of a settings page, with round buttons.
@@ -51,8 +51,8 @@ struct SettingsView: View { let ui = Ui.shared; @Bindable var s = Store.shared
 }
 /// Looks through the names of all settings.
 struct SettingsFind: View { let ui = Ui.shared; @State private var text = ""
-    var body: some View { let find = text.trimmingCharacters(in: .whitespaces).lowercased(), hits = find.isEmpty ? [] : (ALL + new().map { ($0.0.name, $0.1, "") }).filter { $0.0.lowercased().contains(find) || $0.1.lowercased().contains(find) || $0.2.contains(find) }
-        VStack(spacing: 0) { Head(title: "Search settings"); SearchBox(text: $text, hint: "What are you looking for?", focus: true).padding(.horizontal, 16).padding(.vertical, 8)
+    var body: some View { let find = text.trimmingCharacters(in: .whitespaces).lowercased(), hits = find.isEmpty ? [] : (ALL + new().map { ($0.0.name, $0.1, "") }).filter { !(ui.wide && $0.0 == "Full-bleed album artwork") }.filter { $0.0.lowercased().contains(find) || $0.1.lowercased().contains(find) || $0.2.contains(find) }
+        VStack(spacing: 0) { Head(title: "Search settings"); SearchBox(text: $text, hint: "Search by name or keyword", focus: true).padding(.horizontal, 16).padding(.vertical, 8)
             Scroll { if !find.isEmpty, hits.isEmpty { Notice(text: "No setting matches “\(text.trimmingCharacters(in: .whitespaces))”.") }; ForEach(hits, id: \.0) { name, page, _ in Opt(name, page) { ui.push("Set", Item(id: page, name: page, type: "Set")) } } } } } }
 
 struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloads.shared; @Bindable var s = Store.shared; @Bindable var own = Prefs.shared
@@ -61,36 +61,37 @@ struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloa
     private func fact(_ t: String, _ sub: String) -> some View { VStack(alignment: .leading, spacing: 2) { Text(t).font(.k(16, .medium)); Text(sub).font(.k(13)).foregroundStyle(L.sub) }.padding(.horizontal, 16).padding(.vertical, 8) }
     @ViewBuilder private var account: some View {
         fact("Username", s.userName)
-        fact("Your library", counts ?? "Counting…").task(id: s.online) { counts = (try? await Api.counts()).map { "\($0.songs.formatted()) songs · \($0.albums.formatted()) albums · \($0.artists.formatted()) artists" } ?? "Can't reach your server"; owner = (try? await Api.owner()) ?? false }
-        H2(text: "Your server", top: 18, size: 17)
-        if owner { Opt("Look for new music", "Your server checks its folders for songs you've added") { ui.run("Your server is looking. New songs show up as it finds them.") { try await Api.rescan() } } }
-        Opt("Addresses", s.online ?? "Can't reach your server") { ui.push("Addresses") }
+        fact("Library", counts ?? "Counting…").task(id: s.online) { counts = (try? await Api.counts()).map { "\($0.songs.formatted()) songs · \($0.albums.formatted()) albums · \($0.artists.formatted()) artists" } ?? "Can't reach your server"; owner = (try? await Api.owner()) ?? false }
+        H2(text: "Server", top: 18, size: 17)
+        if owner { Opt("Rescan library", "Scans the server's media folders for new files") { ui.run("Library scan started. New songs appear as they are indexed.") { try await Api.rescan() } } }
+        Opt("Server addresses", s.online ?? "Can't reach your server") { ui.push("Addresses") }
         Pill(text: "Log out", kind: "line") { leave() }.frame(maxWidth: .infinity).padding(.vertical, 24)
     }
     @ViewBuilder private var display: some View {
-        Opt("Look", L.name) { ui.push("Looks") }
-        Opt("Open Kiku on", tab(own.startTab)) { pick("Open Kiku on", own.startTab, ["Home", "Search", "Library"], tab) { own.startTab = $0 } }
+        Opt("Theme", L.name) { ui.push("Looks") }
+        Opt("Default tab", tab(own.startTab)) { pick("Default tab", own.startTab, ["Home", "Search", "Library"], tab) { own.startTab = $0 } }
+        if !ui.wide { SwitchRow(title: "Full-bleed album artwork", sub: "Extends the cover to the screen edges in the player. Off shows the framed cover", on: $own.fullArt) }
         Setting("explicit"); Setting("asian")
         H2(text: "Lyrics", top: 18, size: 17)
-        SwitchRow(title: "Show lyrics on the player", sub: "You can see them under the controls", on: $own.lyrics)
-        SwitchRow(title: "Keep the screen on for lyrics", sub: "While the lyrics page is open", on: $own.awake)
+        SwitchRow(title: "Lyrics preview in player", sub: "Shows a lyrics card below the playback controls", on: $own.lyrics)
+        SwitchRow(title: "Keep screen awake on lyrics", sub: "Disables auto-lock while the lyrics page is open", on: $own.awake)
     }
     @ViewBuilder private var playback: some View {
-        Setting("crossfade") { $0 == 0 ? $1 : "Songs overlap by \($1)" }; Setting("gapless"); Setting("level"); Setting("endless")
-        Text("The same on all your devices. The last change counts.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.vertical, 10)
+        Setting("crossfade") { $0 == 0 ? $1 : "Track overlap: \($1)" }; Setting("gapless"); Setting("level"); Setting("endless")
+        Text("Synced across your devices. The most recent change takes precedence.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.vertical, 10)
     }
     @ViewBuilder private var offline: some View {
-        Setting("saver", "Data saver", "On mobile data, songs play at up to 96 kbps and covers load smaller")
+        Setting("saver", "Data saver", "On metered networks, caps streaming at 96 kbps and loads smaller artwork")
         H2(text: "Downloads", top: 18, size: 17)
-        Setting("wifiOnly", "Download on Wi-Fi only", "Downloads are always original quality"); Setting("likedOffline")
-        H2(text: "Space on this \(ME)", top: 18, size: 17)
+        Setting("wifiOnly", "Download over Wi-Fi only", "Downloads always use original quality"); Setting("likedOffline")
+        H2(text: "Storage on this \(ME)", top: 18, size: 17)
         Opt("Downloads", down.songs.isEmpty ? "Nothing downloaded" : "\(tally(down.songs.count)) · \(size(down.bytes))") { if down.songs.isEmpty, down.waiting.isEmpty { ui.say("Nothing is downloaded yet.") } else { asking = "downloads" } }
-        Opt("Saved pages and covers", held.map { "\(size($0)), so pages open without waiting" } ?? "Checking…") { asking = "pages" }.task(id: asking) { held = await Pages.bytes() }
+        Opt("Cached pages and artwork", held.map { "\(size($0)) cached for faster loading" } ?? "Calculating…") { asking = "pages" }.task(id: asking) { held = await Pages.bytes() }
     }
     @ViewBuilder private var quality: some View {
         Setting("quality", "Wi-Fi streaming quality") { v, _ in rate(v) }
-        Opt("Mobile data quality", s.saver ? rate(s.awayKbps) + ", held to 96 kbps by data saver" : rate(s.awayKbps)) { pick("Mobile data quality", s.awayKbps, RATES, rate) { s.awayKbps = $0 } }
-        Text("A new quality starts with the next song. Downloads are always original quality. Wi-Fi quality is the same on all your devices. Mobile data quality and data saver are only for this \(ME).").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.vertical, 10)
+        Opt("Mobile data quality", s.saver ? rate(s.awayKbps) + ", capped at 96 kbps by data saver" : rate(s.awayKbps)) { pick("Mobile data quality", s.awayKbps, RATES, rate) { s.awayKbps = $0 } }
+        Text("Changes apply from the next track. Downloads always use original quality. Wi-Fi quality syncs across your devices; mobile data quality and data saver apply to this \(ME) only.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.vertical, 10)
     }
     var body: some View { Scroll {
         Head(title: name).padding(.bottom, 8)
@@ -99,24 +100,24 @@ struct SettingsPage: View { let name: String; let ui = Ui.shared, down = Downloa
         case "Content and display": display
         case "Privacy and social":
             Setting("quiet")
-            Opt("Clear recently opened", s.recents.isEmpty ? "Nothing to clear" : "\(s.recents.count) on Home, Search and Library") { if s.recents.isEmpty { ui.say("There's nothing to clear.") } else { asking = "recents" } }
+            Opt("Clear recently opened", s.recents.isEmpty ? "Nothing to clear" : "\(s.recents.count) entries across Home, Search and Library") { if s.recents.isEmpty { ui.say("There's nothing to clear.") } else { asking = "recents" } }
         case "Playback": playback
         case "Apps and devices":
-            Opt("This \(ME)'s name", s.deviceName) { ui.push("Name") }
+            Opt("Device name", s.deviceName) { ui.push("Name") }
             Setting("together"); Setting("shared")
         case "Data-saving and offline": offline
         case "Media quality": quality
         default:
             VStack(spacing: 10) { Logo(size: 72); Text("Kiku \(Api.version)").font(.k(16, .bold)); Text("Music engine \(Engine.version)").font(.k(13)).foregroundStyle(L.sub) }.frame(maxWidth: .infinity).padding(.vertical, 20)
-            fact("Songs and credits", "From your own Jellyfin server and the tags in your files"); fact("About the artist", "From your server, or from English Wikipedia under CC BY-SA")
+            fact("Songs and credits", "Sourced from your Jellyfin server and embedded file tags"); fact("About the artist", "From your server or English Wikipedia (CC BY-SA)")
         }
         ForEach(new().filter { $0.1 == name }.map(\.0)) { Setting($0) }
     }
-    .alert("Remove all downloads?", isPresented: ask("downloads")) { Button("Remove", role: .destructive) { s.likedOffline = false; down.clear() }; Button("Keep", role: .cancel) {} } message: { Text(s.likedOffline ? "The songs stay on your server. This also turns off downloading songs you like." : "The songs stay on your server.") }
-    .alert("Clear saved pages and covers?", isPresented: ask("pages")) { Button("Clear", role: .destructive) { ui.run("Cleared") { await Pages.clear(); held = await Pages.bytes(); ui.version += 1 } }; Button("Keep", role: .cancel) {} } message: { Text("They load again from your server as you use Kiku. Your downloads stay.") }
-    .alert("Clear recently opened?", isPresented: ask("recents")) { Button("Clear", role: .destructive) { s.recents = [] }; Button("Keep", role: .cancel) {} } message: { Text("Your playlists, likes and play counts stay as they are.") } }
+    .alert("Remove all downloads?", isPresented: ask("downloads")) { Button("Remove", role: .destructive) { s.likedOffline = false; down.clear() }; Button("Keep", role: .cancel) {} } message: { Text(s.likedOffline ? "The files remain on your server. This also disables automatic download of liked songs." : "The files remain on your server.") }
+    .alert("Clear saved pages and covers?", isPresented: ask("pages")) { Button("Clear", role: .destructive) { ui.run("Cleared") { await Pages.clear(); held = await Pages.bytes(); ui.version += 1 } }; Button("Keep", role: .cancel) {} } message: { Text("They are fetched from your server again as needed. Downloads are not affected.") }
+    .alert("Clear recently opened?", isPresented: ask("recents")) { Button("Clear", role: .destructive) { s.recents = [] }; Button("Keep", role: .cancel) {} } message: { Text("Playlists, likes and play counts are not affected.") } }
 }
 struct NameView: View { let ui = Ui.shared; @State private var name = Store.shared.deviceName
-    var body: some View { Scroll { TopBar(title: "This \(ME)'s name") { ui.back() }; VStack(alignment: .leading, spacing: 22) { Field(label: "Name", value: $name); Text("Your other devices show this name when they list where music can play.").font(.k(13)).foregroundStyle(L.sub)
+    var body: some View { Scroll { TopBar(title: "Device name") { ui.back() }; VStack(alignment: .leading, spacing: 22) { Field(label: "Name", value: $name); Text("Identifies this \(ME) in the playback device list on your other devices.").font(.k(13)).foregroundStyle(L.sub)
         Pill(text: "Save", wide: true) { Store.shared.deviceName = String(name.trimmingCharacters(in: .whitespaces).prefix(40)); Connect.shared.redial(); ui.back() }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty) }.padding(24) } } }
 #endif

@@ -28,8 +28,8 @@ private struct StuckBar: View { let now: Item, bg: Color, up: () -> Void; let ui
             MiniBar(color: L.light ? L.accent : .white) }.background { bg.ignoresSafeArea(edges: .top) }.pullDown { ui.back() } } }
 
 struct PlayerView: View { private var away: Device? { Connect.shared.remote }; let ui = Ui.shared, play = Deck.shared; @State private var lines: [LyricLine] = []; @State private var linesOf = ""; @State private var end = 9999.0; @State private var stuck = false; @State private var list = Held()
-    private func top(_ now: Item) -> some View { HStack(spacing: 0) { Btn(icon: "down", label: "Close player") { ui.back() }
-        Text(away.map { "Playing on \($0.name)" } ?? (play.source.isEmpty ? "Your library" : play.source)).font(.k(14, .bold)).lineLimit(1).frame(maxWidth: .infinity); Btn(icon: "more", label: "More") { ui.show(now) } }.padding(.horizontal, 6).padding(.vertical, 4).pullDown { ui.back() } }
+    private func top(_ now: Item, ink: Color = L.text) -> some View { HStack(spacing: 0) { Btn(icon: "down", label: "Close player", tint: ink) { ui.back() }
+        Text(away.map { "Playing on \($0.name)" } ?? (play.source.isEmpty ? "Your library" : play.source)).font(.k(14, .bold)).lineLimit(1).foregroundStyle(ink).frame(maxWidth: .infinity); Btn(icon: "more", label: "More", tint: ink) { ui.show(now) } }.padding(.horizontal, 6).padding(.vertical, 4).pullDown { ui.back() } }
     private func title(_ now: Item, _ soft: Color) -> some View { HStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 0) { Marquee(text: now.name, font: .k(24, .heavy)).accessibilityAddTraits(.isHeader); Button { ui.openArtist(now) } label: { Text(now.artist).font(.k(16, .medium)).foregroundStyle(soft).lineLimit(1).padding(.vertical, 3).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Go to artist").marked(now.id, soft) }
         SaveBtn(item: now, size: 25) }.padding(.leading, 24).padding(.trailing, 12) }
@@ -40,7 +40,18 @@ struct PlayerView: View { private var away: Device? { Connect.shared.remote }; l
     @ViewBuilder private func song(_ now: Item, _ soft: Color, _ size: Double) -> some View {
         Cover(item: now, px: 1000, corner: 8).frame(maxWidth: size).padding(.horizontal, 24).padding(.vertical, ui.wide || size > 350 ? 28 : 14)
             .pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
+        rest(now, soft)
+    }
+    @ViewBuilder private func rest(_ now: Item, _ soft: Color) -> some View {
         title(now, soft); SeekBar(sub: soft).padding(.horizontal, 24).padding(.vertical, 4); Controls().onGeometryChange(for: Double.self) { $0.frame(in: .named("player")).maxY } action: { end = $0 }; tools
+    }
+    /// The cover edge to edge, under the status bar, fading into the page's colour, with the top buttons over it.
+    private func art(_ now: Item, _ height: Double, _ inset: Double) -> some View {
+        Color.clear.frame(height: height).overlay { Cover(item: now, px: 1000, corner: 0, square: false) }.clipped()
+            .mask { LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            .contentShape(Rectangle()).pullDown(from: 25, side: { $0 < 0 ? play.next() : play.prev() }) { ui.back() }
+            .overlay(alignment: .top) { top(now, ink: .white).padding(.top, inset).background { LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom).allowsHitTesting(false) } }
+            .padding(.top, -inset)
     }
     var body: some View { if let now = play.current { let soft = L.text.opacity(0.8)
         Tinted(item: now) { tint in let mid = L.mid
@@ -48,7 +59,9 @@ struct PlayerView: View { private var away: Device? { Connect.shared.remote }; l
                 HStack(spacing: 0) {
                 if two { VStack(spacing: 0) { top(now); Spacer(minLength: 0); song(now, soft, min(460, g.size.height * 0.5)); Spacer(minLength: 0) }.frame(width: g.size.width * 0.5) }
                 ScrollView { VStack(spacing: 0) {
-                if two { Color.clear.frame(height: 44) } else { top(now); song(now, soft, min(ui.wide ? 560 : 420, g.size.height * 0.5)) }
+                if two { Color.clear.frame(height: 44) }
+                else if Prefs.shared.fullArt, !ui.wide { let inset = g.safeAreaInsets.top; art(now, min(g.size.width + inset, (g.size.height + inset) * 0.57), inset); rest(now, soft) }
+                else { top(now); song(now, soft, min(ui.wide ? 560 : 420, g.size.height * 0.5)) }
                 if Prefs.shared.lyrics, !lines.isEmpty { let l = linesOf == now.id ? lines : [], bg = L.lyrics ?? wordsColor(tint); LyricsCard(lines: l, bg: bg) { ui.openLyrics(now, l, bg) }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ui.slot = $0 }.padding(.horizontal, 16).padding(.top, 14) }
                 if let id = now.artistId { AboutCard(id: id, name: now.main, title: "About the artist"); MoreCard(now: now) }
                 CreditsView(now: now); Color.clear.frame(height: 24)

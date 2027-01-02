@@ -94,7 +94,7 @@ so a change elsewhere never costs you mobile data. Everything else, such as the 
 
 - **The last change wins**, per setting. A device that was away catches up when it connects again, and a change the server couldn't take is sent again every 10 seconds until it arrives.
 - Settings nobody has changed since this was added keep their own value, until you control another device: then this one takes over that device's.
-- With "Let other devices play here" off, a device takes over settings only from the device it controls, and its volume can't be changed from elsewhere.
+- With remote control off ("Allow remote control", on Android "Let other devices play here"), a device takes over settings only from the device it controls, and its volume can't be changed from elsewhere.
 - Values that make no sense are ignored, and so are messages an older version doesn't know. Volume and settings are hidden for a device that doesn't report them.
 
 The messages are `kiku:` with `volume` (`to`) and `settings` (each a value and the time it changed, in milliseconds); `state` carries both.
