@@ -3,13 +3,13 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
-/// The cover as iOS 26's tall lock screen artwork: the square at the top, fading into its own colour. iOS only takes a video there,
-/// so it is a still one, made when the system asks for it.
+/// The cover as iOS 26's tall lock screen artwork. iOS starts the 3:4 picture under the clock, blurs its top and lays the player over
+/// its foot, so the square sits in the middle and is mirrored into both margins. iOS only takes a video, so it is a still one, made when asked for.
 @available(iOS 26, *)
 enum LockArt {
     private nonisolated(unsafe) static var last: (String, MPMediaItemAnimatedArtwork)? // Only `info()` asks, on the main thread.
     static func of(_ i: Item) -> MPMediaItemAnimatedArtwork {
-        let id = "\(i.imageId ?? "")-\(i.tag ?? "")"
+        let id = "2-\(i.imageId ?? "")-\(i.tag ?? "")" // The number goes up when the picture is composed differently.
         if let last, last.0 == id { return last.1 }
         let art = MPMediaItemAnimatedArtwork(artworkID: id, previewImageRequestHandler: { @Sendable _ in await tall(i) }, videoAssetFileURLRequestHandler: { @Sendable _ in await video(i, id) })
         last = (id, art); return art
@@ -27,12 +27,16 @@ enum LockArt {
         let colour = UIColor(red: Double(dot[0]) / 400, green: Double(dot[1]) / 400, blue: Double(dot[2]) / 400, alpha: 1) // darker, for the controls over it
         return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { r in
             colour.setFill(); r.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            let k = max(w / cover.size.width, w / cover.size.height), s = CGSize(width: cover.size.width * k, height: cover.size.height * k)
-            r.cgContext.saveGState(); r.cgContext.clip(to: CGRect(x: 0, y: 0, width: w, height: w))
-            cover.draw(in: CGRect(x: (w - s.width) / 2, y: (w - s.height) / 2, width: s.width, height: s.height))
+            let c = r.cgContext, y = (h - w) / 2, k = max(w / cover.size.width, w / cover.size.height), size = CGSize(width: cover.size.width * k, height: cover.size.height * k)
+            let place = CGRect(x: (w - size.width) / 2, y: y + (w - size.height) / 2, width: size.width, height: size.height)
+            // The cover, then its mirror image above and below.
+            for (band, axis) in [(CGRect(x: 0, y: y, width: w, height: w), nil), (CGRect(x: 0, y: 0, width: w, height: y), y), (CGRect(x: 0, y: y + w, width: w, height: y), y + w)] as [(CGRect, Double?)] {
+                c.saveGState(); c.clip(to: band)
+                if let axis { c.translateBy(x: 0, y: 2 * axis); c.scaleBy(x: 1, y: -1) }
+                cover.draw(in: place); c.restoreGState()
+            }
             let fade = CGGradient(colorsSpace: nil, colors: [colour.withAlphaComponent(0).cgColor, colour.cgColor] as CFArray, locations: [0, 1])!
-            r.cgContext.drawLinearGradient(fade, start: CGPoint(x: 0, y: w * 0.7), end: CGPoint(x: 0, y: w), options: [])
-            r.cgContext.restoreGState()
+            c.drawLinearGradient(fade, start: CGPoint(x: 0, y: y + w * 0.93), end: CGPoint(x: 0, y: h), options: .drawsAfterEndLocation)
         }
     }
 
