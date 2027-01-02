@@ -61,7 +61,7 @@ private struct PhoneDark: UIViewRepresentable {
 public struct PhoneMusic: View { @Environment(\.scenePhase) private var phase
     public init() {}
     /// Call it at launch, after `Engine` has been filled in.
-    public static func start() { MusicUi.shell = Ui.shared; Engine.changed = { Ui.shared.version += 1 }; Engine.missed = { Ui.shared.missed = true }; Net.shared.start(); Connect.shared.start() }
+    public static func start() { MusicUi.shell = Ui.shared; Engine.changed = { Ui.shared.version += 1 }; Engine.missed = { Ui.shared.missed = true }; Net.shared.start(); Connect.shared.start(); Playback.shared.tallArt = Prefs.shared.fullArt && !PAD }
     public var body: some View { Group { if Store.shared.token == nil { SignIn() } else { Main() } }.foregroundStyle(L.text).tint(L.accent).preferredColorScheme(L.light ? .light : .dark).background(PhoneDark()).onChange(of: phase, initial: true) { Connect.shared.visible = phase == .active; if phase == .active { Asian.shared.run(); Task { await Kept.refresh() } } }.onChange(of: Store.shared.token) { Asian.shared.run() } }
 }
 /// Keeps swiping from the left edge as a way back, which iOS turns off when the title bar is hidden.

@@ -469,12 +469,17 @@ public let SIMILAR = "Similar songs"
     /// Kiku's own volume, 0 to 100, on top of the device's: iOS lets no app change that one. Back to 100 when Kiku restarts, so it's never left quiet.
     public var volume = 100 { didSet { applyLevel(); if volume != oldValue { Engine.volumed(volume) } } }
     private func loudness(_ i: Item?) -> Float { Store.shared.level ? Float(min(1, max(0.05, pow(10, (i?.gain ?? 0) / 20)))) : 1 }
+    /// Ask iOS 26 to show the cover edge to edge on the lock screen.
+    @ObservationIgnored public var tallArt = false { didSet { if tallArt != oldValue { info() } } }
     private func info() {
         defer { Engine.shows(current, playing || buffering, art.flatMap { $0.0 == current?.imageId ? $0.1 : nil }) }
         guard let c = current else { Engine.publish(nil, false); return }
         var d: [String: Any] = [MPMediaItemPropertyTitle: c.name, MPMediaItemPropertyArtist: Asian.credit(c), MPMediaItemPropertyAlbumTitle: c.album, MPMediaItemPropertyPlaybackDuration: duration / 1000, MPNowPlayingInfoPropertyElapsedPlaybackTime: position / 1000, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
         if let a = art, a.0 == c.imageId { d[MPMediaItemPropertyArtwork] = a.1 } else if let id = c.imageId {
             Task { @MainActor in guard let i = await Covers.load(c, 1000), current?.imageId == id, art?.0 != id else { return }; art = (id, MPMediaItemArtwork(boundsSize: i.size) { @Sendable _ in i }); info() } }
+        #if os(iOS)
+        if tallArt, c.imageId != nil, #available(iOS 26, *) { d[MPNowPlayingInfoProperty3x4AnimatedArtwork] = LockArt.of(c) }
+        #endif
         Engine.publish(d, playing || buffering)
     }
     public func play(_ items: [Item], at: Int = 0, from: String = "", shuffled: Bool = false) {
