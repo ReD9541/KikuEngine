@@ -98,7 +98,7 @@ private struct GenreTile: View { let item: Item; @State private var art: Item?
             }.rotationEffect(.degrees(9)).offset(x: 8, y: 10).accessibilityHidden(true) } }
             .overlay(alignment: .topLeading) { Text(item.name).font(.k(16, .heavy)).foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3, y: 1).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading).padding(12).padding(.trailing, 28) }
             .clipShape(.rect(cornerRadius: 6)).contentShape(Rectangle()) }.buttonStyle(.plain)
-        .task(id: Mixes.today) { if let l = try? await Pages.keptOr({ try await Api.items("MusicAlbum", limit: 30, genre: item.id) }), !l.isEmpty { art = l[Mixes.today % l.count] } } } }
+        .task(id: Mixes.today) { if let l = try? await Pages.keptOr({ try await Api.items("Audio", limit: 30, genre: item.id) }), !l.isEmpty { art = l[Mixes.today % l.count] } } } }
 /// The genres you play most come first. Colours are handed out by name before that, so a genre keeps its own.
 @MainActor private func byPlays(_ g: [Item]) -> [Item] { for i in g { _ = genreColor(i.name) }; let n = Mixes.shared.genrePlays; return g.sorted { (n[$0.name] ?? 0, $1.name) > (n[$1.name] ?? 0, $0.name) } }
 

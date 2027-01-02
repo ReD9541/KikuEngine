@@ -215,7 +215,15 @@ object Api {
 
     suspend fun artists(search: String? = null, limit: Int = 100, start: Int = 0, liked: Boolean? = null, every: Boolean = false): List<Item> = if (search != null && currentCoroutineContext()[Pages.Only] != null) Kept.search(artists(null, ARTISTS, every = every), search, limit) else list("/Artists/AlbumArtists?" +
         q("userId" to Store.userId, "searchTerm" to search, "limit" to limit, "startIndex" to start, "sortBy" to "SortName", "isFavorite" to liked, "enableImageTypes" to "Primary", "imageTypeLimit" to 1), keep = search == null, every = every)
-    suspend fun genres() = list("/MusicGenres?" + q("userId" to Store.userId, "sortBy" to "SortName", "limit" to 60))
+    /** Only the genres your songs carry: the server also lists ones with nothing to play. */
+    suspend fun genres(): List<Item> {
+        val l = list("/MusicGenres?" + q("userId" to Store.userId, "sortBy" to "SortName"))
+        fun carried(songs: List<Item>): List<Item> { val used = Asian.keep(songs).flatMapTo(HashSet()) { s -> s.genres.map { it.lowercase() } }; return l.filter { it.name.lowercase() in used } }
+        return try {
+            // The kept copy first; if it is too old to know any of them, a new one.
+            carried(Pages.keptOr { everything("Audio") }).ifEmpty { carried(everything("Audio")) }
+        } catch (e: java.io.IOException) { l }
+    }
     /** Everything of one kind, for the library kept on the phone. */
     suspend fun everything(type: String) = list("/Items?" + q("userId" to Store.userId, "recursive" to true, "includeItemTypes" to type, "sortBy" to "SortName", "limit" to 100_000, "fields" to "Genres", "enableTotalRecordCount" to false, "enableImageTypes" to "Primary", "imageTypeLimit" to 1), every = true)
     suspend fun item(id: String): Item = try { list("/Items/$id?" + q("userId" to Store.userId), every = true).first() } catch (e: Pages.Missing) { Kept.one(id) ?: throw e }
