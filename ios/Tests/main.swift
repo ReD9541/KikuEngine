@@ -24,3 +24,12 @@ check("crossfade stays within range", newer(#"{"crossfade":[99,200]}"#) == ["cro
 let whole = ["a", "hidden", "b", "c"]
 check("a moved song lands next to what is shown around it", placeIn(whole, ["c", "a", "b"], 0) == 0 && placeIn(whole, ["a", "c", "b"], 1) == 1 && placeIn(whole, ["b", "c", "a"], 2) == 3 && placeIn(["hidden", "a", "b"], ["b", "a"], 0) == 1)
 if bad > 0 { fatalError("\(bad) failed") }
+
+// Colours taken from a cover stay readable, whatever the cover: pale, black, one flat colour, grey, or pale above dark.
+let shades = [RGB(1, 1, 1), RGB(0, 0, 0), RGB(1, 0, 0), RGB(0, 1, 0), RGB(0, 0, 1), RGB(1, 1, 0), RGB(0.5, 0.5, 0.5), RGB(0.62, 0.6, 0.58), RGB(0.45, 0.05, 0.02)]
+for top in shades { for bottom in shades { for vivid in shades {
+    let c = CoverColours(top: top, bottom: bottom, vivid: vivid), card = c.bottom.mix(c.ink, 0.08)
+    precondition(c.ink.contrast(c.bottom) >= 5.9 && c.sub.contrast(card) >= 4.5 && c.accent.contrast(card) >= 4.5, "unreadable on \(bottom)")
+    precondition((c.topLight ? RGB.black : .white).contrast(c.top) >= 5.9, "unreadable top \(top)")
+} } }
+print("cover colours ok")

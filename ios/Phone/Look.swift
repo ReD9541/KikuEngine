@@ -82,14 +82,18 @@ struct Scenery: View { var whole = true
 }
 extension View {
     /// A raised card. Contract gives it a gold top edge; Haruki a soft outline.
-    func panel(_ color: Color? = nil) -> some View {
-        let t = L.trim, r = t != nil ? 14.0 : L.light ? 16 : 14, shape = UnevenRoundedRectangle(topLeadingRadius: t != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: t != nil ? 0 : r)
-        return background(color ?? L.card).overlay(alignment: .top) { if let t { t.frame(height: 2) } }.clipShape(shape).overlay { if L.light, color == nil { shape.strokeBorder(L.track) } }
-    }
+    func panel(_ color: Color? = nil) -> some View { modifier(Panel(color: color)) }
     /// Tap to open, hold for the menu. Unlike a button, a hold or a swipe never counts as a tap too.
     func press(_ run: @escaping () -> Void, hold: @escaping () -> Void) -> some View { contentShape(Rectangle()).onTapGesture(perform: run).onLongPressGesture(minimumDuration: 0.45, perform: hold).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction(.default, run).accessibilityAction(named: "More", hold) }
     /// Closes a full page by pulling its top bar down.
     func pullDown(from: Double = 12, side: ((Double) -> Void)? = nil, _ close: @escaping () -> Void) -> some View { modifier(PullDown(from: from, side: side, close: close)) }
+}
+
+private struct Panel: ViewModifier { let color: Color?; @Themed var L
+    func body(content: Content) -> some View {
+        let t = L.trim, r = t != nil ? 14.0 : L.light ? 16 : 14, shape = UnevenRoundedRectangle(topLeadingRadius: t != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: t != nil ? 0 : r)
+        return content.background(color ?? L.card).overlay(alignment: .top) { if let t { t.frame(height: 2) } }.clipShape(shape).overlay { if L.light, color == nil { shape.strokeBorder(L.track) } }
+    }
 }
 
 /// Lets a page over the tabs be pulled down to close it. `side` hears about swipes to the left or right instead.
@@ -118,19 +122,53 @@ extension Covers {
     static func tint(_ i: Item?) async -> Color {
         guard let i, let id = i.imageId else { return Color(hex: 0x2A2A2A) }; if let t = tints[id] { return t }
         guard let g = await load(i, 240)?.cgImage else { return Color(hex: 0x2A2A2A) }
-        var px = [UInt8](repeating: 0, count: 24 * 24 * 4)
-        CGContext(data: &px, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 96, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(g, in: CGRect(x: 0, y: 0, width: 24, height: 24))
-        var x = 0.0, y = 0.0, sat = 0.0, w = 0.0
+        let (h, sat, _) = strongest(g); let t = Color(hue: h, saturation: min(0.6, sat), brightness: 0.38); tints[id] = t; return t
+    }
+    /// A picture shrunk to `side` dots each way, as red, green, blue and an unused byte.
+    private static func dots(_ g: CGImage, _ side: Int) -> [UInt8] {
+        var px = [UInt8](repeating: 0, count: side * side * 4)
+        CGContext(data: &px, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(g, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return px
+    }
+    /// The hue and saturation that stand out most in a cover, and how much colour it has at all: almost none for black, white and grey.
+    private static func strongest(_ g: CGImage) -> (Double, Double, Double) {
+        let px = dots(g, 24); var x = 0.0, y = 0.0, sat = 0.0, w = 0.0
         for n in stride(from: 0, to: px.count, by: 4) {
             var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0
             UIColor(red: CGFloat(px[n]) / 255, green: CGFloat(px[n + 1]) / 255, blue: CGFloat(px[n + 2]) / 255, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: nil)
             let k = s * b + 0.001; x += cos(h * 2 * .pi) * k; y += sin(h * 2 * .pi) * k; sat += s * k; w += k
         }
-        let h = atan2(y, x) / (2 * .pi); let t = Color(hue: h < 0 ? h + 1 : h, saturation: min(0.6, sat / w), brightness: 0.38); tints[id] = t; return t
+        let h = atan2(y, x) / (2 * .pi); return (h < 0 ? h + 1 : h, sat / w, (w - 0.576) / 576) // 576 dots, each counted with 0.001 extra.
+    }
+    private static var colourings: [String: CoverColours] = [:]
+    static func colours(_ i: Item) async -> CoverColours? {
+        guard let id = i.imageId else { return nil }; if let c = colourings[id] { return c }
+        guard let g = await load(i, 240)?.cgImage else { return nil }
+        // A strip along an edge shrunk to one dot is the colour the page has to carry on with.
+        func edge(_ from: Double) -> RGB? { g.cropping(to: CGRect(x: 0, y: Double(g.height) * from, width: Double(g.width), height: Double(g.height) * 0.06)).map { let p = dots($0, 1); return RGB(Double(p[0]) / 255, Double(p[1]) / 255, Double(p[2]) / 255) } }
+        guard let top = edge(0), let bottom = edge(0.94) else { return nil }
+        let (h, sat, colour) = strongest(g); var r: CGFloat = 0, gr: CGFloat = 0, b: CGFloat = 0
+        UIColor(hue: h, saturation: sat < 0.12 || colour < 0.03 ? 0 : min(0.65, sat), brightness: 1, alpha: 1).getRed(&r, green: &gr, blue: &b, alpha: nil)
+        let c = CoverColours(top: top, bottom: bottom, vivid: RGB(r, gr, b)); colourings[id] = c; return c
     }
 }
+extension Color { init(_ c: RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b) } }
+extension Look {
+    /// The chosen theme repainted in a cover's colours, without Contract's gold trim.
+    func painted(_ c: CoverColours) -> Look {
+        func step(_ by: Double) -> Color { Color(c.bottom.mix(c.ink, by)) }
+        let bg = Color(c.bottom), accent = Color(c.accent), text = Color(c.ink)
+        return Look(id: id, name: name, about: about, light: c.light, bg: bg, card: step(0.08), high: step(0.14), text: text, sub: Color(c.sub), accent: accent, onAccent: bg, good: good,
+                    mini: bg, miniAccent: accent, hue: bg, lyrics: wordsColor(Color(c.vivid)), liked: liked, likedTop: likedTop, line: step(0.4), track: step(0.2), danger: danger, trim: nil, mid: bg)
+    }
+}
+private struct CoverLook: EnvironmentKey { static var defaultValue: Look? { nil } }
+extension EnvironmentValues { var coverLook: Look? { get { self[CoverLook.self] } set { self[CoverLook.self] = newValue } } }
+/// `@Themed private var L` gives a view the playing cover's colours on the player, and the chosen theme everywhere else.
+@MainActor @propertyWrapper struct Themed: DynamicProperty { @Environment(\.coverLook) private var cover; var wrappedValue: Look { cover ?? L } }
+
 /// Violet into sea green, for the Liked Songs cover.
-struct Cover: View {
+struct Cover: View { @Themed var L;
     let item: Item?; var px = 400; var corner = 4.0; var square = true; @State private var image: UIImage?; @State private var shown: String?
     private var key: String { "\(item?.imageId ?? "")-\(item?.tag ?? "")" }
     private var icon: String { switch item?.type { case "MusicArtist": "person"; case "Playlist": "queue"; case "Saved": "downArrow"; case "Liked": "heartOn"; default: "note" } }
@@ -149,7 +187,7 @@ struct Quad: View { let songs: [Item]
 struct Tinted<V: View>: View { let item: Item?; @ViewBuilder let content: (Color) -> V; @State private var c: Color?
     var body: some View { content(L.hue ?? c ?? Covers.known(item) ?? Color(hex: 0x2A2A2A)).task(id: item?.imageId) { let t = await Covers.tint(item); withAnimation { c = t } } } }
 
-struct SeekBar: View {
+struct SeekBar: View { @Themed var L;
     let play = Deck.shared; var color: Color?; var sub: Color?; @State private var drag: Double?
     var body: some View {
         let at = drag ?? (play.duration > 0 ? min(1, play.position / play.duration) : 0), c = color ?? L.knob
@@ -160,12 +198,12 @@ struct SeekBar: View {
     }
 }
 /// A line with a knob to drag, for the place in the song and the volume.
-private struct Slide: View { let at: Double, color: Color; var glides = false; let moved: (Double) -> Void; var done: () -> Void = {}
+private struct Slide: View { @Themed var L; let at: Double, color: Color; var glides = false; let moved: (Double) -> Void; var done: () -> Void = {}
     var body: some View { GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(color.opacity(0.3)).frame(height: 4); Capsule().fill(color).frame(width: max(4, g.size.width * at), height: 4); Group { if L.id == "haruki" { Blossom().fill(color).overlay { Circle().fill(L.miniAccent).frame(width: 4) }.frame(width: 20, height: 20) } else { Circle().fill(color).frame(width: 12) } }.frame(width: 12, height: 20).offset(x: g.size.width * at - 6) }.frame(maxHeight: .infinity).contentShape(Rectangle()).animation(glides ? .linear(duration: 0.5) : nil, value: at).geometryGroup()
             .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { moved(min(1, max(0, $0.location.x / g.size.width))) }.onEnded { _ in done() }) }.frame(height: 32) }
 }
 /// The volume of the device you control, or Kiku's own on this one.
-struct VolumeBar: View { let name: String, volume: Int; let set: (Int) -> Void
+struct VolumeBar: View { @Themed var L; let name: String, volume: Int; let set: (Int) -> Void
     var body: some View { HStack(spacing: 14) { Ic("volume", 19).foregroundStyle(L.sub); Slide(at: Double(volume) / 100, color: L.accent, moved: { set(Int(($0 * 100).rounded())) }); Text("\(volume)").font(.k(13)).monospacedDigit().foregroundStyle(L.sub).frame(minWidth: 28, alignment: .trailing) }.padding(.horizontal, 20).padding(.vertical, 4)
         .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue("\(volume) percent").accessibilityAdjustableAction { set(min(100, max(0, volume + ($0 == .increment ? 5 : -5)))) } }
 }
@@ -176,14 +214,14 @@ struct Ic: View { let name: String, size: Double
     private static var own: [String: Bool] = [:]
     private var mine: Bool { if let m = Self.own[name] { return m }; let m = UIImage(named: name, in: .module, with: nil) != nil; Self.own[name] = m; return m }
     var body: some View { (mine ? Image(name, bundle: .module) : Image(systemName: name)).resizable().frame(width: size * 1.25, height: size * 1.25).accessibilityHidden(true) } }
-struct Btn: View { let icon: String, label: String; var tint: Color?; var size = 21.0; let run: () -> Void
+struct Btn: View { @Themed var L; let icon: String, label: String; var tint: Color?; var size = 21.0; let run: () -> Void
     var body: some View { Button(action: run) { Ic(icon, size).foregroundStyle(tint ?? L.text).frame(minWidth: 46, minHeight: 46).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(label) } }
 /// Saves with one tap. Once it's saved the tick opens the playlists, where a song can go in or out of any of them.
-struct SaveBtn: View { let item: Item; var tint: Color?; var size = 24.0; var on: Color?; let ui = Ui.shared
+struct SaveBtn: View { @Themed var L; let item: Item; var tint: Color?; var size = 24.0; var on: Color?; let ui = Ui.shared
     var body: some View { let saved = ui.liked(item), song = item.type == "Audio"
         Btn(icon: saved ? "checkOn" : "addCircle", label: !saved ? (song ? "Add to Liked Songs" : "Save") : song ? "In Liked Songs. Change playlists" : "Remove from saved", tint: saved ? on ?? L.accent : tint, size: size) { if saved, song { ui.cover("AddTo", nil, [item]) } else { ui.like(item) } } } }
 /// Shuffle, repeat or the sleep timer, with a dot under it while it's on.
-struct ShuffleBtn: View { let on: Bool, label: String; var off: Color?; let size: Double; var icon = "shuffle"; let run: () -> Void
+struct ShuffleBtn: View { @Themed var L; let on: Bool, label: String; var off: Color?; let size: Double; var icon = "shuffle"; let run: () -> Void
     var body: some View { Btn(icon: icon, label: label, tint: on ? L.accent : off, size: size, run: run).overlay(alignment: .bottom) { if on { Circle().fill(L.accent).frame(width: 4, height: 4).padding(.bottom, 4).allowsHitTesting(false) } } } }
 /// Back, in a see-through circle.
 struct BackBtn: View { var photo = false; var icon = "back", label = "Back"; let run: () -> Void
@@ -200,7 +238,7 @@ struct Marquee: View { let text: String, font: Font; @State private var full = 0
 struct RoundPlay: View { let d: Detail; var songs: [Item]?; let run: () -> Void; let play = Deck.shared
     var body: some View { let now = play.current, here = now != nil && play.source == d.item.name && (!d.ready || now!.manual || (songs ?? d.songs).contains { $0.id == now!.id }), on = here && (play.playing || play.buffering)
         Button { if here, !play.over() { play.toggle() } else { run() } } label: { Ic(on ? "pause" : "play", 22).foregroundStyle(L.onAccent).frame(width: 48, height: 48).background(L.accent, in: Circle()) }.buttonStyle(.plain).accessibilityLabel(on ? "Pause" : "Play") } }
-struct PillLabel: View { let text: String; var kind = "accent", wide = false
+struct PillLabel: View { @Themed var L; let text: String; var kind = "accent", wide = false
     var body: some View { Text(text).font(.k(16, .bold)).lineLimit(1).foregroundStyle(kind == "accent" ? L.onAccent : kind == "solid" ? L.bg : L.text).padding(.horizontal, wide ? 12 : 26).frame(maxWidth: wide ? .infinity : nil, minHeight: 50).background(kind == "accent" ? L.accent : kind == "solid" ? L.text : .clear, in: Capsule()).overlay { if kind == "line" { Capsule().strokeBorder(L.line) } }.contentShape(Capsule()) } }
 struct Pill: View { let text: String; var kind = "accent", wide = false; let run: () -> Void; @Environment(\.isEnabled) private var on
     var body: some View { Button(action: run) { PillLabel(text: text, kind: kind, wide: wide) }.buttonStyle(.plain).opacity(on ? 1 : 0.5) } }
@@ -213,20 +251,20 @@ struct Chips<V: View>: View { var picked = ""; @ViewBuilder let content: V
 struct Avatar: View { var size = 34.0
     var body: some View { Text(Store.shared.userName.isEmpty ? "K" : Store.shared.userName.prefix(1).uppercased()).font(.system(size: size * 0.44, weight: .bold)).foregroundStyle(L.onAccent).frame(width: size, height: size).background(L.accent, in: Circle()) } }
 
-struct H2: View { let text: String; var top = 28.0, size = 21.0; var more: (() -> Void)?
+struct H2: View { @Themed var L; let text: String; var top = 28.0, size = 21.0; var more: (() -> Void)?
     var body: some View { HStack(spacing: 8) {
         if let t = L.trim { ZStack { Circle().stroke(t, lineWidth: 1.2).padding(1); Rectangle().fill(t).frame(width: 7, height: 7).rotationEffect(.degrees(45)).scaleEffect(x: 0.72) }.frame(width: 17, height: 17).accessibilityHidden(true) }
         Text(text).font(.k(size, .heavy)).lineLimit(2).accessibilityAddTraits(.isHeader); Spacer(minLength: 0)
         if let more { Button("Show all", action: more).buttonStyle(.plain).font(.k(13, .bold)).foregroundStyle(L.sub).frame(minHeight: 32) }
     }.padding(.horizontal, 16).padding(.top, top).padding(.bottom, 10) } }
-struct ExplicitBadge: View { var color: Color?
+struct ExplicitBadge: View { @Themed var L; var color: Color?
     var body: some View { let c = color ?? L.sub; Text("E").font(.k(9, .heavy)).foregroundStyle(c).frame(width: 14, height: 14).overlay(RoundedRectangle(cornerRadius: 3).stroke(c)).accessibilityLabel("Explicit") } }
 extension View { /// A player's line with the E in front of it when the song is marked.
     func marked(_ id: String, _ color: Color? = nil) -> some View { HStack(spacing: 5) { if Asian.marked.contains(id) { ExplicitBadge(color: color) }; self } } }
-struct Two: View { let title: String, sub: String; var color: Color?; var saved = false; var explicit = false
+struct Two: View { @Themed var L; let title: String, sub: String; var color: Color?; var saved = false; var explicit = false
     var body: some View { VStack(alignment: .leading, spacing: 2) { Text(title).font(.k(16, .medium)).foregroundStyle(color ?? L.text)
         HStack(spacing: 5) { if saved { Ic("downArrow", 8).foregroundStyle(L.light ? .white : Color(hex: 0x0B0B0B)).frame(width: 14, height: 14).background(L.good, in: Circle()).accessibilityLabel("Downloaded") }; if explicit { ExplicitBadge() }; Text(sub).font(.k(13)).foregroundStyle(L.sub) } }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) } }
-struct SongRow: View {
+struct SongRow: View { @Themed var L;
     let item: Item; var number: Int?; var art = true; var sub: String?; var menu: (() -> Void)?; var end: AnyView?; var tick = true; let run: () -> Void
     var body: some View {
         let now = Deck.shared.current?.id == item.id, open = menu ?? { Ui.shared.show(item) }
@@ -241,7 +279,7 @@ struct SongRow: View {
     }
 }
 /// A row for anything that isn't a song: cover, two lines, and an optional end piece.
-struct Line: View { let item: Item; var sub: String?; var art = 48.0; var saved = false; var menu = true; var end: AnyView?; let run: () -> Void
+struct Line: View { @Themed var L; let item: Item; var sub: String?; var art = 48.0; var saved = false; var menu = true; var end: AnyView?; let run: () -> Void
     var body: some View { HStack(spacing: 0) {
         HStack(spacing: 12) { Cover(item: item, px: 180).frame(width: art); Two(title: item.name, sub: sub ?? item.tagged, saved: saved) }.padding(.leading, 16).padding(.vertical, 8).press(run) { if menu { Ui.shared.show(item) } }
         end
@@ -293,7 +331,7 @@ struct Slot { let key: AnyHashable; let height: Double; var moves = true }
     }
     func stop() { key = nil; dy = 0; timer?.cancel() }
 }
-struct Handle: View { let r: Reorder; let key: AnyHashable; let name: String; let rows: () -> [Slot]; let swap: (AnyHashable, AnyHashable) -> Void; var done: () -> Void = {}; @GestureState private var held = false
+struct Handle: View { @Themed var L; let r: Reorder; let key: AnyHashable; let name: String; let rows: () -> [Slot]; let swap: (AnyHashable, AnyHashable) -> Void; var done: () -> Void = {}; @GestureState private var held = false
     private func step(_ by: Int) { let s = rows().filter(\.moves); if let n = s.firstIndex(where: { $0.key == key }), s.indices.contains(n + by) { swap(key, s[n + by].key); done() } }
     var body: some View { Ic("drag", 18).foregroundStyle(L.sub).frame(width: 48, height: 48).contentShape(Rectangle())
         .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).updating($held) { _, s, _ in s = true }.onChanged { g in if r.key != key { r.start(key, rows, swap) }; r.finger = g.location.y; let by = g.translation.height - r.last; r.last = g.translation.height; r.drag(by, rows, swap) })

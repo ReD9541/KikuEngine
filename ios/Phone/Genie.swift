@@ -50,7 +50,7 @@ extension Ui {
     func openLyrics(_ now: Item, _ lines: [LyricLine], _ bg: Color) {
         guard over.last?.kind != "Lyrics" else { return } // A second tap while it is still opening.
         guard !UIAccessibility.isReduceMotionEnabled, slot.height > 0, !lines.isEmpty, let w = LyricsOver.window else { return cover("Lyrics") }
-        let i = w.safeAreaInsets, r = ImageRenderer(content: LyricsStill(now: now, lines: lines, at: max(0, sung(lines, Deck.shared.exact)), bg: bg, safe: EdgeInsets(top: i.top, leading: 0, bottom: i.bottom, trailing: 0)).frame(width: w.bounds.width, height: w.bounds.height)); r.scale = 2
+        let i = w.safeAreaInsets, r = ImageRenderer(content: LyricsStill(now: now, lines: lines, at: max(0, sung(lines, Deck.shared.exact)), bg: bg, safe: EdgeInsets(top: i.top, leading: 0, bottom: i.bottom, trailing: 0)).frame(width: w.bounds.width, height: w.bounds.height).environment(\.coverLook, coverLook)); r.scale = 2
         still = r.uiImage; if still == nil { return cover("Lyrics") }
         var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { over.append(Over(kind: "Lyrics")) }
     }
