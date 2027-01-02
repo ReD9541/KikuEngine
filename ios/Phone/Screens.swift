@@ -32,7 +32,7 @@ struct PinBar: View { let d: Detail; var songs: [Item]?; let pin: Pin, tint: Col
 extension View { func pinned(_ pin: Pin) -> some View { onGeometryChange(for: Double.self) { $0.frame(in: .named("page")).midY } action: { pin.rest = $0 } } }
 struct ProfileButton: View { var body: some View { Button { Ui.shared.push("Settings") } label: { Avatar().frame(width: 48, height: 48).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Settings and account") } }
 struct TabTop<V: View>: View { let title: String; @ViewBuilder var end: V
-    var body: some View { HStack(spacing: 0) { ProfileButton(); Text(title).font(.k(24, .heavy)).padding(.leading, 4).accessibilityAddTraits(.isHeader); Spacer(); end }.padding(.leading, 8).padding(.trailing, 4).padding(.top, 6) } }
+    var body: some View { HStack(spacing: 0) { ProfileButton(); Text(title).font(.k(24, .heavy, L.serif)).padding(.leading, 4).accessibilityAddTraits(.isHeader); Spacer(); end }.padding(.leading, 8).padding(.trailing, 4).padding(.top, 6) } }
 struct SearchBox: View { @Binding var text: String; let hint: String; var focus = false; @FocusState private var on: Bool
     var body: some View { HStack(spacing: 8) { Ic("search", 18).foregroundStyle(L.sub); TextField("", text: $text, prompt: Text(hint).foregroundStyle(L.sub)).font(.k(16, .medium)).focused($on).autocorrectionDisabled().submitLabel(.search).accessibilityLabel(hint); if !text.isEmpty { Btn(icon: "close", label: "Clear", tint: L.sub, size: 14) { text = "" } } }
         .padding(.leading, 12).frame(minHeight: 42).background(L.high, in: Capsule()).onAppear { if focus { on = true } } } }
@@ -61,11 +61,11 @@ struct HomeView: View { let ui = Ui.shared
             let recent = unique(Asian.shared.keep(Store.shared.recents).filter { $0.type != "Liked" && $0.type != "Audio" }.map { r in d.lists.first { $0.id == r.id } ?? Mixes.shared.fresh(r) } + d.recent)
             Scroll {
                 HStack(spacing: 4) { ProfileButton(); ScrollView(.horizontal) { HStack(spacing: 8) { Chip(text: "All", on: true) {}; ForEach(["Playlists", "Albums", "Downloaded"], id: \.self) { k in Chip(text: k) { ui.library(k) } } }.padding(.trailing, 16) }.scrollIndicators(.hidden) }.padding(.leading, 8).padding(.vertical, 6)
-                LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: ui.wide ? 4 : 2), spacing: 8) { ForEach(tiles(d, recent)) { i in Button { ui.open(i) } label: { HStack(spacing: 9) { Cover(item: i, px: 180, corner: 0).frame(width: 48); Text(i.name).font(.k(13, .bold)).lineLimit(2).multilineTextAlignment(.leading); Spacer(minLength: 0) }.frame(height: 48).background(L.high, in: .rect(cornerRadius: 4)).clipShape(.rect(cornerRadius: 4)).contentShape(Rectangle()) }.buttonStyle(.plain) } }.padding(.horizontal, 16).padding(.vertical, 6)
-                Shelf(title: "Made for you", items: Mixes.shared.list + d.made).task(id: ui.version) { try? await Mixes.shared.refresh() }.task(id: tiles(d, recent).map(\.id)) { Pages.ahead(tiles(d, recent)) }
-                Shelf(title: "Recently played", items: Array(recent.prefix(16)), width: 112) { ui.libSort = "Recents"; ui.library("") }
-                Shelf(title: "New on your server", items: d.added) { ui.libSort = "Recently added"; ui.library("Albums") }
-                Shelf(title: "Your top artists", items: d.artists, width: 112)
+                LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: ui.wide ? 4 : 2), spacing: 8) { ForEach(tiles(d, recent)) { i in Button { ui.open(i) } label: { HStack(spacing: 9) { Cover(item: i, px: 180, corner: 0).frame(width: 48); Text(i.name).font(.k(13, .bold)).lineLimit(2).multilineTextAlignment(.leading); Spacer(minLength: 0) }.frame(height: 48).tiled(L).contentShape(Rectangle()) }.buttonStyle(.plain) } }.padding(.horizontal, 16).padding(.vertical, 6)
+                Shelf(title: "Made for you", items: Mixes.shared.list + d.made, number: "I").task(id: ui.version) { try? await Mixes.shared.refresh() }.task(id: tiles(d, recent).map(\.id)) { Pages.ahead(tiles(d, recent)) }
+                Shelf(title: "Recently played", items: Array(recent.prefix(16)), width: 112, number: "II") { ui.libSort = "Recents"; ui.library("") }
+                Shelf(title: "New on your server", items: d.added, number: "III") { ui.libSort = "Recently added"; ui.library("Albums") }
+                Shelf(title: "Your top artists", items: d.artists, width: 112, number: "IV")
             }
         }
     }
@@ -208,13 +208,13 @@ struct SongsPage: View { let d: Detail; let ui = Ui.shared; @State private var p
     private var length: String { let m = Int(d.songs.reduce(0) { $0 + $1.ms } / 60_000); return m > 0 ? (m >= 60 ? "\(m / 60) hr " : "") + "\(m % 60) min" : "" }
     private var facts: String { if d.item.type == "MusicAlbum" { return ["Album", d.item.released].compactMap { $0 }.joined(separator: " • ") }; return !d.ready ? " " : [tally(d.songs.count), length].filter { !$0.isEmpty }.joined(separator: ", ") }
     @ViewBuilder private func header(_ tint: Color, _ songs: [Item]) -> some View { let i = d.item, liked = i.type == "Liked"
-        let art = Group { if i.imageId == nil, i.type == "Playlist", !d.songs.isEmpty { Quad(songs: d.songs) } else { Cover(item: i, px: 600) } }.frame(width: 248, height: 248).shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+        let art = Group { if i.imageId == nil, i.type == "Playlist", !d.songs.isEmpty { Quad(songs: d.songs) } else { Cover(item: i, px: 600) } }.framed(L, [i.name, i.released].compactMap { $0 }.joined(separator: ", "))
         // With room to spare the cover sits beside the name; on a phone it's above it.
         let side = ui.wide && !liked
         HStack(alignment: .bottom, spacing: 12) { if side { art.padding(.leading, 28).padding(.top, 60).padding(.bottom, 24) }
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: L.id == "contract" && !side ? .center : .leading, spacing: 0) {
             if !side { ZStack(alignment: .top) { Color.clear.frame(height: 44); if !liked { art.padding(.top, 22) } } }
-            Text(i.name).font(.k(side ? 40 : liked ? 28 : 26, .heavy)).padding(.horizontal, 16).padding(.top, liked ? 26 : 20).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+            Text(i.name).font(.k(side ? 40 : liked ? 28 : 26, .heavy, L.serif)).padding(.horizontal, 16).padding(.top, liked ? 26 : 20).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
             if i.type == "MusicAlbum" { Button { ui.openArtist(i) } label: { HStack(spacing: 8) { Cover(item: Item(id: i.artistId ?? "", name: "", type: "MusicArtist", imageId: i.artistId), px: 80).frame(width: 24); Text(i.artist).font(.k(14, .bold)) }.padding(.horizontal, 16).padding(.vertical, 5).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Go to artist") }
             if i.type == "Playlist" { HStack(spacing: 8) { Avatar(size: 24); Text(Store.shared.userName).font(.k(14, .bold)) }.padding(.horizontal, 16).padding(.vertical, 5) }
             if i.type == "Mix", !i.artist.isEmpty { Text(i.artist).font(.k(14)).foregroundStyle(L.text.opacity(0.75)).padding(.horizontal, 16).padding(.vertical, 2) }
@@ -230,7 +230,7 @@ struct SongsPage: View { let d: Detail; let ui = Ui.shared; @State private var p
             if !d.ready { Ghosts(rows: 8, art: album ? nil : 48) } else if d.songs.isEmpty { Notice(text: Asian.shared.on || !Asian.shared.explicit ? "Nothing to show. Songs you excluded in Settings are hidden." : list ? "No songs yet. Tap Add songs to fill it up." : liked ? "Tap + on a song to keep it here." : "No songs here.") }
             ForEach(Array(songs.enumerated()), id: \.offset) { n, s in VStack(alignment: .leading, spacing: 0) {
                 if discs, n == 0 || songs[n - 1].disc != s.disc { Text("Disc \(s.disc)").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.vertical, 12) }
-                SongRow(item: s, art: !album, menu: { ui.show(s, list: list ? i : nil) }, tick: !liked) { Deck.shared.play(songs, at: n, from: i.name) } } }
+                SongRow(item: s, number: album && L.id == "contract" ? n + 1 : nil, art: !album, menu: { ui.show(s, list: list ? i : nil) }, tick: !liked) { Deck.shared.play(songs, at: n, from: i.name) } } }
             if album, d.ready, !d.songs.isEmpty { Text([tally(d.songs.count), length].filter { !$0.isEmpty }.joined(separator: " • ")).font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.top, 14) }
             if album { Shelf(title: "More by \(i.artist)", items: d.albums.map(years)) }
         }; PinBar(d: d, songs: songs, pin: pin, tint: liked ? L.likedTop : t) } } }
@@ -241,7 +241,7 @@ struct ArtistPage: View { let d: Detail; let ui = Ui.shared, play = Deck.shared;
     var body: some View { let i = d.item, scrim = L.light ? Color(hex: 0x121212) : L.bg, plays = d.songs.reduce(0) { $0 + $1.plays }; var hero = i; hero.type = "Hero"
         return Tinted(item: i) { t in ZStack(alignment: .top) { Scroll(underTop: true, pin: pin) {
             Cover(item: hero, px: 1000, corner: 0, square: false).frame(height: 353 + max(0, ui.top - 54)).overlay { LinearGradient(stops: [.init(color: scrim.opacity(0.1), location: 0.4), .init(color: scrim.opacity(0.92), location: 1)], startPoint: .top, endPoint: .bottom) }
-                .overlay(alignment: .bottomLeading) { Text(i.name).font(.k(i.name.count > 16 ? 36 : 46, .black)).foregroundStyle(.white).lineLimit(3).minimumScaleFactor(0.7).padding(.horizontal, 16).padding(.vertical, 14).accessibilityAddTraits(.isHeader) }
+                .overlay(alignment: .bottomLeading) { Text(i.name).font(.k(i.name.count > 16 ? 36 : 46, .black, L.serif)).foregroundStyle(.white).lineLimit(3).minimumScaleFactor(0.7).padding(.horizontal, 16).padding(.vertical, 14).accessibilityAddTraits(.isHeader) }
             Text(!d.ready ? " " : "\(d.albums.count) \(d.albums.count == 1 ? "album" : "albums"), \(tally(d.songs.count))." + (plays > 0 ? " You've played them \(plays) times." : "")).font(.k(14)).foregroundStyle(L.sub).padding(.horizontal, 16).padding(.top, 12)
             Actions(d: d, pin: pin) { FollowBtn(i).padding(.leading, 10); Btn(icon: "mix", label: "Start a mix", tint: L.sub) { ui.run { play.play(try await Api.mix(i.id), from: "\(i.name) mix") } } }
             if !d.songs.isEmpty || !d.ready { H2(text: "Popular", top: 6) }; if !d.ready { Ghosts(rows: 5) }
@@ -253,7 +253,7 @@ struct ArtistPage: View { let d: Detail; let ui = Ui.shared, play = Deck.shared;
 struct GenrePage: View { let d: Detail; let ui = Ui.shared, play = Deck.shared; @State private var pin = Pin()
     var body: some View { let c = genreColor(d.item.name), top = L.light ? c.blend(.white, 0.7) : c
         ZStack(alignment: .top) { Scroll(underTop: true, pin: pin) {
-            VStack(alignment: .leading, spacing: 0) { Color.clear.frame(height: 44); Text(d.item.name).font(.k(44, .black)).padding(.horizontal, 16).padding(.top, 36).padding(.bottom, 10).accessibilityAddTraits(.isHeader) }.padding(.top, ui.top).frame(maxWidth: .infinity, alignment: .leading).background { LinearGradient(colors: [top, L.bg], startPoint: .top, endPoint: .bottom).overlay(alignment: .top) { top.frame(height: 600).offset(y: -600) } }
+            VStack(alignment: .leading, spacing: 0) { Color.clear.frame(height: 44); Text(d.item.name).font(.k(44, .black, L.serif)).padding(.horizontal, 16).padding(.top, 36).padding(.bottom, 10).accessibilityAddTraits(.isHeader) }.padding(.top, ui.top).frame(maxWidth: .infinity, alignment: .leading).background { LinearGradient(colors: [top, L.bg], startPoint: .top, endPoint: .bottom).overlay(alignment: .top) { top.frame(height: 600).offset(y: -600) } }
             HStack(spacing: 8) { Text(!d.ready ? " " : d.songs.count == 300 ? "Your 300 most played" : tally(d.songs.count)).font(.k(14)).foregroundStyle(L.sub); Spacer(); Btn(icon: "shuffle", label: "Shuffle", tint: L.sub, size: 23) { play.play(d.songs, from: d.item.name, shuffled: true) }; RoundPlay(d: d) { play.play(d.songs, from: d.item.name) }.pinned(pin) }.padding(.horizontal, 16)
             Shelf(title: "Albums", items: d.albums); H2(text: "Most played", top: 24); if !d.ready { Ghosts() }
             ForEach(Array(d.songs.enumerated()), id: \.element.id) { n, s in SongRow(item: s) { play.play(d.songs, at: n, from: d.item.name) } }
@@ -275,5 +275,5 @@ struct LooksView: View { let ui = Ui.shared
             ForEach([("auto", "Auto"), ("day", "Day"), ("night", "Night")], id: \.0) { id, name in let on = fixed ? id == "night" : Prefs.shared.tone == id
                 Button { withAnimation { Prefs.shared.tone = id } } label: { Text(name).font(.k(13, .bold)).foregroundStyle(on ? L.onAccent : L.sub).padding(.horizontal, 14).frame(minHeight: 44).background(on ? L.accent : L.high, in: Capsule()) }.buttonStyle(.plain).disabled(fixed).accessibilityAddTraits(on ? .isSelected : []) }
         }.padding(.horizontal, 14).padding(.vertical, 8).panel().padding(.horizontal, 16).padding(.vertical, 7)
-        Text(fixed ? "Contract is always night." : PAD ? "Auto follows your iPad's dark mode." : Prefs.shared.fullArt ? "Auto follows the playing cover: light for a pale one, dark for a dark one. With nothing playing, your iPhone's dark mode." : "Auto follows your iPhone's dark mode.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 20).padding(.vertical, 8) } } }
+        Text(fixed ? "Contract is always night." : PAD ? "Auto follows your iPad's dark mode." : Prefs.shared.fullArt ? "Auto gives every page the playing cover's colours, light for a pale one and dark for a dark one. With nothing playing, your iPhone's dark mode." : "Auto follows your iPhone's dark mode.").font(.k(13)).foregroundStyle(L.sub).padding(.horizontal, 20).padding(.vertical, 8) } } }
 #endif

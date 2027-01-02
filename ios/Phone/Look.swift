@@ -7,7 +7,7 @@ extension Color {
 }
 extension Font {
     /// Kiku's text size, following the phone's text size setting up to a point.
-    static func k(_ size: Double, _ weight: Font.Weight = .regular) -> Font { .system(size: min(size * 1.35, UIFontMetrics.default.scaledValue(for: size)), weight: weight) }
+    static func k(_ size: Double, _ weight: Font.Weight = .regular, _ design: Font.Design = .default) -> Font { .system(size: min(size * 1.35, UIFontMetrics.default.scaledValue(for: size)), weight: weight, design: design) }
 }
 
 /// One look for the whole app. `hue` tints page tops and the player; without one they take the cover's colour.
@@ -32,7 +32,10 @@ private let NIGHT = [
          mini: Color(hex: 0x2A2D31), miniAccent: Color(hex: 0x9DB7D6), hue: Color(hex: 0x34445A), lyrics: Color(hex: 0x34445A), liked: Color(hex: 0x4F6F97), likedTop: Color(hex: 0x34445A), line: Color(hex: 0x8B9097), track: Color(hex: 0x3A3E44), danger: Color(hex: 0xFF8A80), mid: Color(hex: 0x1F2732)),
 ]
 /// The look you chose in Settings. Reading it in a page redraws that page when it changes.
-public var L: Look { (LOOKS.first { $0.id == Prefs.shared.lookId } ?? LOOKS[0]).now }
+/// With the full-width cover on and Appearance on Auto (Contract has no choice to make), every page takes the playing cover's colours.
+public var L: Look { let own = chosenLook; return own.id == "contract" || Prefs.shared.tone == "auto" ? MainActor.assumeIsolated { Ui.shared.coverLook } ?? own : own }
+/// The theme in its own colours.
+var chosenLook: Look { (LOOKS.first { $0.id == Prefs.shared.lookId } ?? LOOKS[0]).now }
 
 extension Look {
     /// What you press on the player. By day it takes the accent; the dark looks leave it the colour of the words.
@@ -63,11 +66,11 @@ struct Logo: View {
 
 /// What sits behind the main pages: Contract's diagonal cut, or Haruki's cherry branch.
 struct Scenery: View { var whole = true
-    var body: some View { let id = L.id, trim = L.trim; return L.bg.overlay { Canvas { c, s in
+    var body: some View { let id = L.id, trim = L.rule; return L.bg.overlay { Canvas { c, s in
         if id == "contract" {
             let w = s.width * 0.92, h = 620.0, e = pt(w - h * 0.466, h)
-            c.fill(Path { p in p.move(to: .zero); p.addLine(to: pt(w, 0)); p.addLine(to: e); p.addLine(to: pt(0, h)); p.closeSubpath() }, with: .linearGradient(Gradient(colors: [Color(hex: 0x241A3A), Color(hex: 0x241A3A).opacity(0)]), startPoint: .zero, endPoint: pt(0, 520)))
-            c.stroke(Path { p in p.move(to: pt(w, 0)); p.addLine(to: e) }, with: .linearGradient(Gradient(colors: [trim!.opacity(0.6), trim!.opacity(0)]), startPoint: .zero, endPoint: pt(0, 420)), lineWidth: 1)
+            c.fill(Path { p in p.move(to: .zero); p.addLine(to: pt(w, 0)); p.addLine(to: e); p.addLine(to: pt(0, h)); p.closeSubpath() }, with: .linearGradient(Gradient(colors: [L.high.opacity(0.7), L.high.opacity(0)]), startPoint: .zero, endPoint: pt(0, 520)))
+            c.stroke(Path { p in p.move(to: pt(w, 0)); p.addLine(to: e) }, with: .linearGradient(Gradient(colors: [trim.opacity(0.6), trim.opacity(0)]), startPoint: .zero, endPoint: pt(0, 420)), lineWidth: 1)
         }
         if id == "haruki" {
             c.translateBy(x: s.width - 190, y: 30); let bark = GraphicsContext.Shading.color(Color(hex: 0x6B4A4F).opacity(0.22))
@@ -90,9 +93,12 @@ extension View {
 }
 
 private struct Panel: ViewModifier { let color: Color?; @Themed var L
-    func body(content: Content) -> some View {
-        let t = L.trim, r = t != nil ? 14.0 : L.light ? 16 : 14, shape = UnevenRoundedRectangle(topLeadingRadius: t != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: t != nil ? 0 : r)
-        return content.background(color ?? L.card).overlay(alignment: .top) { if let t { t.frame(height: 2) } }.clipShape(shape).overlay { if L.light, color == nil { shape.strokeBorder(L.track) } }
+    @ViewBuilder func body(content: Content) -> some View {
+        switch L.id {
+        case "contract": content.background(color ?? L.card).clipShape(Cut()).overlay { Cut().stroke(L.rule.opacity(0.7), lineWidth: 1) }
+        case "haruki": content.background(color ?? L.card).clipShape(.rect(cornerRadius: 4)).shadow(color: .black.opacity(0.14), radius: 6, y: 3)
+        default: content.background(color ?? L.card).clipShape(.rect(cornerRadius: 8)).overlay { if L.light, color == nil { RoundedRectangle(cornerRadius: 8).strokeBorder(L.track) } }
+        }
     }
 }
 
@@ -236,13 +242,13 @@ struct Marquee: View { let text: String, font: Font; @State private var full = 0
 /// The big play button of a page. While the page's music is on, it pauses and resumes it instead of starting over. `songs` are the ones on show, when the page is filtered.
 struct RoundPlay: View { let d: Detail; var songs: [Item]?; let run: () -> Void; let play = Deck.shared
     var body: some View { let now = play.current, here = now != nil && play.source == d.item.name && (!d.ready || now!.manual || (songs ?? d.songs).contains { $0.id == now!.id }), on = here && (play.playing || play.buffering)
-        Button { if here, !play.over() { play.toggle() } else { run() } } label: { Ic(on ? "pause" : "play", 22).foregroundStyle(L.onAccent).frame(width: 48, height: 48).background(L.accent, in: Circle()) }.buttonStyle(.plain).accessibilityLabel(on ? "Pause" : "Play") } }
+        Button { if here, !play.over() { play.toggle() } else { run() } } label: { Ic(on ? "pause" : "play", 22).foregroundStyle(L.onAccent).frame(width: 48, height: 48).background(L.accent, in: Circle()).sealed(L) }.buttonStyle(.plain).accessibilityLabel(on ? "Pause" : "Play") } }
 struct PillLabel: View { @Themed var L; let text: String; var kind = "accent", wide = false
     var body: some View { Text(text).font(.k(16, .bold)).lineLimit(1).foregroundStyle(kind == "accent" ? L.onAccent : kind == "solid" ? L.bg : L.text).padding(.horizontal, wide ? 12 : 26).frame(maxWidth: wide ? .infinity : nil, minHeight: 50).background(kind == "accent" ? L.accent : kind == "solid" ? L.text : .clear, in: Capsule()).overlay { if kind == "line" { Capsule().strokeBorder(L.line) } }.contentShape(Capsule()) } }
 struct Pill: View { let text: String; var kind = "accent", wide = false; let run: () -> Void; @Environment(\.isEnabled) private var on
     var body: some View { Button(action: run) { PillLabel(text: text, kind: kind, wide: wide) }.buttonStyle(.plain).opacity(on ? 1 : 0.5) } }
 struct Chip: View { let text: String; var on = false; let run: () -> Void
-    var body: some View { Button(action: run) { Text(text).font(.k(14, .medium)).lineLimit(1).foregroundStyle(on ? L.onAccent : L.text).padding(.horizontal, 15).frame(minHeight: 34).background(on ? L.accent : L.high, in: Capsule()).padding(.vertical, 4).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []) } }
+    var body: some View { Button(action: run) { Text(text).font(.k(14, .medium)).lineLimit(1).foregroundStyle(on ? L.onAccent : L.text).padding(.horizontal, 15).frame(minHeight: 34).background(on ? L.accent : L.high, in: chipShape(L)).padding(.vertical, 4).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []) } }
 /// When `picked` changes, the row slides back to its start, where the picked chip goes.
 struct Chips<V: View>: View { var picked = ""; @ViewBuilder let content: V
     var body: some View { ScrollViewReader { p in ScrollView(.horizontal) { HStack(spacing: 8) { content }.padding(.horizontal, 16).id("row") }.scrollIndicators(.hidden).onChange(of: picked) { withAnimation(.snappy(duration: 0.32)) { p.scrollTo("row", anchor: .leading) } } } } }
@@ -250,10 +256,12 @@ struct Chips<V: View>: View { var picked = ""; @ViewBuilder let content: V
 struct Avatar: View { var size = 34.0
     var body: some View { Text(Store.shared.userName.isEmpty ? "K" : Store.shared.userName.prefix(1).uppercased()).font(.system(size: size * 0.44, weight: .bold)).foregroundStyle(L.onAccent).frame(width: size, height: size).background(L.accent, in: Circle()) } }
 
-struct H2: View { @Themed var L; let text: String; var top = 28.0, size = 21.0; var more: (() -> Void)?
+struct H2: View { @Themed var L; let text: String; var top = 28.0, size = 21.0; var number: String?; var more: (() -> Void)?
     var body: some View { HStack(spacing: 8) {
-        if let t = L.trim { ZStack { Circle().stroke(t, lineWidth: 1.2).padding(1); Rectangle().fill(t).frame(width: 7, height: 7).rotationEffect(.degrees(45)).scaleEffect(x: 0.72) }.frame(width: 17, height: 17).accessibilityHidden(true) }
-        Text(text).font(.k(size, .heavy)).lineLimit(2).accessibilityAddTraits(.isHeader); Spacer(minLength: 0)
+        if L.id == "contract" { if let number { Text(number).font(.system(size: 16, design: .serif).italic()).foregroundStyle(L.rule).accessibilityHidden(true) } else { Rectangle().fill(L.rule).frame(width: 7, height: 7).rotationEffect(.degrees(45)).accessibilityHidden(true) } }
+        Group { if L.id == "contract" { Text(text).font(.k(size + 1, .heavy, .serif).smallCaps()).padding(.bottom, 3).overlay(alignment: .bottom) { L.rule.opacity(0.5).frame(height: 1) } } else { Text(text).font(L.id == "haruki" ? .k(size + 2, .medium, .serif).italic() : .k(size, .heavy)) } }.lineLimit(2).accessibilityAddTraits(.isHeader)
+        if L.id == "haruki" { Blossom().fill(L.bloom).frame(width: 14, height: 14).accessibilityHidden(true) }
+        Spacer(minLength: 0)
         if let more { Button("Show all", action: more).buttonStyle(.plain).font(.k(13, .bold)).foregroundStyle(L.sub).frame(minHeight: 32) }
     }.padding(.horizontal, 16).padding(.top, top).padding(.bottom, 10) } }
 struct ExplicitBadge: View { @Themed var L; var color: Color?
@@ -261,7 +269,7 @@ struct ExplicitBadge: View { @Themed var L; var color: Color?
 extension View { /// A player's line with the E in front of it when the song is marked.
     func marked(_ id: String, _ color: Color? = nil) -> some View { HStack(spacing: 5) { if Asian.marked.contains(id) { ExplicitBadge(color: color) }; self } } }
 struct Two: View { @Themed var L; let title: String, sub: String; var color: Color?; var saved = false; var explicit = false
-    var body: some View { VStack(alignment: .leading, spacing: 2) { Text(title).font(.k(16, .medium)).foregroundStyle(color ?? L.text)
+    var body: some View { VStack(alignment: .leading, spacing: 2) { Text(title).font(.k(16, .medium, L.id == "haruki" ? .serif : .default)).foregroundStyle(color ?? L.text)
         HStack(spacing: 5) { if saved { Ic("downArrow", 8).foregroundStyle(L.light ? .white : Color(hex: 0x0B0B0B)).frame(width: 14, height: 14).background(L.good, in: Circle()).accessibilityLabel("Downloaded") }; if explicit { ExplicitBadge() }; Text(sub).font(.k(13)).foregroundStyle(L.sub) } }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) } }
 struct SongRow: View { @Themed var L;
     let item: Item; var number: Int?; var art = true; var sub: String?; var menu: (() -> Void)?; var end: AnyView?; var tick = true; let run: () -> Void
@@ -269,28 +277,29 @@ struct SongRow: View { @Themed var L;
         let now = Deck.shared.current?.id == item.id, open = menu ?? { Ui.shared.show(item) }
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                if let number { Text("\(number)").font(.k(15, .medium)).foregroundStyle(now ? L.accent : L.sub).frame(width: 34, alignment: .leading) }
+                if let number { Text(L.id == "contract" ? "§ \(number)" : "\(number)").font(L.id == "contract" ? .system(size: 15, design: .serif).italic() : .k(15, .medium)).foregroundStyle(now ? L.accent : L.id == "contract" ? L.rule : L.sub).lineLimit(1).frame(width: 40, alignment: .leading) }
                 if art { Cover(item: item, px: 160).frame(width: 48).padding(.trailing, 12) }
                 Two(title: item.name, sub: sub ?? item.artist, color: now ? L.accent : nil, saved: Downloads.shared.songs[item.id] != nil, explicit: Asian.marked.contains(item.id))
             }.padding(.leading, 16).frame(height: 64).press(run, hold: open)
             if let end { end } else { if tick, Ui.shared.liked(item) { Ic("checkOn", 14.5).foregroundStyle(L.accent).accessibilityHidden(false).accessibilityLabel("In Liked Songs").padding(.leading, 8) }; Btn(icon: "more", label: "More for \(item.name)", tint: L.sub, size: 17, run: open) }
-        }.padding(.trailing, 4)
+        }.padding(.trailing, 4).overlay(alignment: .bottom) { (L.id == "contract" ? L.rule.opacity(0.3) : L.line.opacity(0.25)).frame(height: 1).padding(.horizontal, 16) }
     }
 }
 /// A row for anything that isn't a song: cover, two lines, and an optional end piece.
 struct Line: View { @Themed var L; let item: Item; var sub: String?; var art = 48.0; var saved = false; var menu = true; var end: AnyView?; let run: () -> Void
     var body: some View { HStack(spacing: 0) {
-        HStack(spacing: 12) { Cover(item: item, px: 180).frame(width: art); Two(title: item.name, sub: sub ?? item.tagged, saved: saved) }.padding(.leading, 16).padding(.vertical, 8).press(run) { if menu { Ui.shared.show(item) } }
+        HStack(spacing: 12) { Cover(item: item, px: 180).frame(width: art); Two(title: item.name, sub: sub ?? item.tagged, saved: saved) }.padding(.leading, L.id == "neutral" ? 16 : 8).padding(.vertical, L.id == "neutral" ? 10 : 8).press(run) { if menu { Ui.shared.show(item) } }
         end
-    }.padding(.trailing, 8) } }
-struct CardView: View { let item: Item; var width: Double?
+    }.padding(.trailing, 8).slip(L) } }
+struct CardView: View { @Themed var L; let item: Item; var width: Double?
     var body: some View { let artist = item.type == "MusicArtist"
-        VStack(alignment: artist ? .center : .leading, spacing: 0) { Cover(item: item).padding(.bottom, 8); let type = ["MusicAlbum": "Album", "Mix": "Mix", "Playlist": "Playlist", "Liked": "Playlist", "Saved": "Playlist"][item.type], sub = type == "Playlist" ? (item.count > 0 ? tally(item.count) : "") : type != nil ? item.artist : item.kind
-            if let type { Text(type).font(.k(13)).foregroundStyle(L.sub).padding(.bottom, 2) }; Text(item.name).font(.k(14, .bold)).lineLimit(2).multilineTextAlignment(artist ? .center : .leading).fixedSize(horizontal: false, vertical: true); if !sub.isEmpty { Text(sub).font(.k(13)).foregroundStyle(L.sub).padding(.top, 2) } }.lineLimit(1).frame(width: width.map { CGFloat($0) }, alignment: artist ? .center : .leading).press { Ui.shared.open(item) } hold: { Ui.shared.show(item) } } }
-struct Shelf: View { let title: String, items: [Item]; var width = 146.0; var more: (() -> Void)?
-    var body: some View { if !items.isEmpty { VStack(spacing: 0) { H2(text: title, more: more); ScrollView(.horizontal) { Group {
+        let middle = artist || L.id != "neutral"
+        VStack(alignment: middle ? .center : .leading, spacing: 0) { Group { if L.id == "neutral", !artist { Record(label: L.accent) { Cover(item: item, corner: 2) } } else { Cover(item: item) } }.padding(.bottom, 8); let type = ["MusicAlbum": "Album", "Mix": "Mix", "Playlist": "Playlist", "Liked": "Playlist", "Saved": "Playlist"][item.type], sub = type == "Playlist" ? (item.count > 0 ? tally(item.count) : "") : type != nil ? item.artist : item.kind
+            if let type { Text(type).font(.k(13)).foregroundStyle(L.sub).padding(.bottom, 2) }; Text(item.name).font(.k(14, .bold, L.serif)).lineLimit(2).multilineTextAlignment(middle ? .center : .leading).fixedSize(horizontal: false, vertical: true); if !sub.isEmpty { Text(sub).font(.k(13)).foregroundStyle(L.sub).padding(.top, 2) } }.lineLimit(1).frame(maxWidth: width == nil ? .infinity : nil, alignment: middle ? .center : .leading).frame(width: width.map { CGFloat($0) * (L.id == "neutral" && !artist ? 1.16 : 1) - (L.id == "neutral" ? 0 : 14) }, alignment: middle ? .center : .leading).carded(L, item.id).press { Ui.shared.open(item) } hold: { Ui.shared.show(item) } } }
+struct Shelf: View { @Themed var L; let title: String, items: [Item]; var width = 146.0; var number: String?; var more: (() -> Void)?
+    var body: some View { if !items.isEmpty { VStack(spacing: 0) { H2(text: title, number: number, more: more); ScrollView(.horizontal) { Group {
         // A lazy row is only as tall as its first card, which shrinks the cover of one with a longer name.
-        if items.count <= 20 { HStack(alignment: .top, spacing: 20) { cards } } else { LazyHStack(alignment: .top, spacing: 20) { cards } } }.padding(.horizontal, 16) }.scrollIndicators(.hidden) } } }
+        if items.count <= 20 { HStack(alignment: .top, spacing: 20) { cards } } else { LazyHStack(alignment: .top, spacing: 20) { cards } } }.padding(.horizontal, 16).padding(.vertical, L.id == "haruki" ? 8 : 0).overlay(alignment: .bottom) { if L.id == "neutral" { L.high.frame(height: 5).offset(y: 10) } }.padding(.bottom, L.id == "neutral" ? 10 : 0) }.scrollIndicators(.hidden) } } }
     private var cards: some View { ForEach(items) { CardView(item: $0, width: Ui.shared.wide ? width * 1.2 : width) } } }
 struct Notice: View { let text: String; var action: String?; var run: () -> Void = {}
     var body: some View { VStack(spacing: 14) { Text(text).font(.k(16, .medium)).foregroundStyle(L.sub).multilineTextAlignment(.center); if let action { Pill(text: action, kind: "solid", run: run) } }.padding(40).frame(maxWidth: .infinity) } }

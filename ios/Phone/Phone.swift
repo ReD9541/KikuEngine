@@ -17,7 +17,7 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
     /// The colours of the cover that is playing, and whether the player is scrolled to its second bar.
     var cast: CoverColours?; var scrolledPast = false
     /// The theme in those colours, for the player and the mini player. Only with the full-width cover on.
-    var coverLook: Look? { Prefs.shared.fullArt && !wide ? cast.map(L.painted) : nil }
+    var coverLook: Look? { Prefs.shared.fullArt && !wide ? cast.map(chosenLook.painted) : nil }
     /// Whether the status bar needs dark text over what is showing.
     var lightBars: Bool {
         guard let c = cast, coverLook != nil, over.contains(where: { $0.kind == "Player" }), let kind = over.last?.kind, ["Player", "Queue", "Lyrics"].contains(kind) else { return L.light }
@@ -138,7 +138,6 @@ struct MiniBar: View { var color = Color.white; let play = Deck.shared
 private struct Strip: View { let now: Item, tint: Color; let ui = Ui.shared, play = Deck.shared
     var body: some View {
         let look = ui.coverLook, K = look ?? L, ink = look?.text ?? .white
-        let r = K.trim != nil ? 12.0 : K.light ? 16 : 8
         HStack(spacing: 0) {
             Button { ui.cover("Player") } label: { HStack(spacing: 10) { Cover(item: now, px: 160, corner: 4).frame(width: 40); VStack(alignment: .leading, spacing: 1) { let away = Connect.shared.remote, out = Playback.shared.output, place = away?.name ?? out?.name; if place != nil { Marquee(text: "\(now.name) • \(now.artist)", font: .k(14)).marked(now.id, ink) } else { Marquee(text: now.name, font: .k(14)) }; if let place { HStack(spacing: 5) { Ic(away != nil ? "cast" : out!.icon, 13); Text(place).font(.k(13, .bold)) }.foregroundStyle(K.miniAccent) } else { Text(now.artist).font(.k(13)).opacity(0.8).marked(now.id, ink.opacity(0.8)) } }.lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Open player, \(now.name), \(now.artist)" + (Asian.marked.contains(now.id) ? ", Explicit" : "") + (Connect.shared.remote.map { ", playing on \($0.name)" } ?? ""))
             Btn(icon: "cast", label: "Devices", tint: Connect.shared.remote != nil || Playback.shared.output != nil ? K.miniAccent : ink, size: 18) { ui.sheet = Sheet(kind: "Devices") }
@@ -146,8 +145,7 @@ private struct Strip: View { let now: Item, tint: Color; let ui = Ui.shared, pla
             Btn(icon: play.playing || play.buffering ? "pause" : "play", label: play.playing ? "Pause" : "Play", tint: ink, size: 23) { play.toggle() }
         }.foregroundStyle(ink).padding(.leading, 8).frame(height: 56).background(K.mini ?? tint)
             .overlay(alignment: .bottomLeading) { MiniBar(color: ink).padding(.horizontal, 8) }
-            .overlay(alignment: .top) { if let t = K.trim { t.frame(height: 2) } }
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: K.trim != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: K.trim != nil ? 0 : r)).overlay { if look != nil { UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: r).strokeBorder(ink.opacity(0.18)) } }.padding(.horizontal, 8)
+            .stripped(K, covered: look != nil, ink: ink).padding(.horizontal, 8)
             .environment(\.coverLook, look).animation(FADE, value: ui.cast)
     }
 }
