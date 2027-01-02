@@ -308,7 +308,7 @@ public enum Api {
         case "Playlist": try await list("/Playlists/\(i.id)/Items", ["userId": me], every: every)
         case "Liked": try await items("Audio", limit: 3000, filters: "IsFavorite", every: every)
         case "Saved": await Downloads.shared.sorted
-        case "Mix": switch i.id { case "surprise": try await items("Audio", sort: "Random", limit: 100); case "forgotten": try await items("Audio", sort: "DatePlayed", limit: 60, filters: "IsPlayed"); default: try await artistMix(String(i.id.dropFirst(4))) }
+        case "Mix": switch i.id { case "surprise": try await items("Audio", sort: "Random", limit: 100); case "forgotten": Mixes.pick(try await items("Audio", sort: "DatePlayed", limit: 300, filters: "IsPlayed"), "\(Mixes.today)forgotten", 60); default: try await artistMix(String(i.id.dropFirst(4))) }
         case "MusicArtist": try await items("Audio", sort: "Album,ParentIndexNumber,IndexNumber", limit: 500, artist: i.id)
         case "MusicGenre", "Genre": try await items("Audio", sort: "Random", limit: 200, genre: i.id)
         default: try await items("Audio", sort: "ParentIndexNumber,IndexNumber,SortName", limit: 500, parent: i.id)

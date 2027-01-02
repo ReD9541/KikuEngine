@@ -246,7 +246,7 @@ object Api {
         "Playlist" -> playlistTracks(i.id, every)
         "Liked" -> items("Audio", "SortName", limit = 3000, filters = "IsFavorite", every = every)
         "Saved" -> Downloads.sorted()
-        "Mix" -> when (i.id) { "surprise" -> items("Audio", "Random", limit = 100); "forgotten" -> items("Audio", "DatePlayed", filters = "IsPlayed", limit = 60); else -> artistMix(i.id.removePrefix("mix:")) }
+        "Mix" -> when (i.id) { "surprise" -> items("Audio", "Random", limit = 100); "forgotten" -> Mixes.pick(items("Audio", "DatePlayed", filters = "IsPlayed", limit = 300), "${Mixes.today}forgotten", 60); else -> artistMix(i.id.removePrefix("mix:")) }
         "MusicArtist" -> items("Audio", "Album,ParentIndexNumber,IndexNumber", artist = i.id, limit = 500)
         "MusicGenre", "Genre" -> items("Audio", "Random", genre = i.id, limit = 200)
         else -> albumTracks(i.id)

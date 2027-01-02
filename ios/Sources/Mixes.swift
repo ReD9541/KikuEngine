@@ -5,13 +5,17 @@ import SwiftUI
 @MainActor @Observable public final class Mixes {
     public static let shared = Mixes()
     public struct Friend: Codable, Sendable { public let id: String, name: String }
-    private struct Saved: Codable { var key = "", list: [Item] = [], with: [String: [Friend]] = [:] }
+    private struct Saved: Codable { var key = "", list: [Item] = [], with: [String: [Friend]] = [:], genres: [String: Int] = [:] }
     private var saved: Saved
     @ObservationIgnored private var job: Task<Void, Error>?; @ObservationIgnored private var made: [String: [Item]] = [:]
     private init() { saved = UserDefaults.standard.data(forKey: "mixes").flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved() }
 
-    private var owner: String { "1|\(Store.shared.userId)|" }
+    private var owner: String { "2|\(Store.shared.userId)|" }
     private var day: String { let c = Calendar.current.dateComponents([.year, .month, .day], from: .now); return "\(c.year!)-\(c.month!)-\(c.day!)" }
+    /// Days since 1970 by the clock on the wall, the same number the Android engine uses.
+    public nonisolated static var today: Int { Int((Date.now.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT())) / 86_400) }
+    /// How often you played songs of each genre, for ordering the genres.
+    public var genrePlays: [String: Int] { saved.key.hasPrefix(owner) ? saved.genres : [:] }
     /// Forgets what was being worked out, for when someone else signs in.
     func reset() { job?.cancel(); job = nil; made = [:] }
     public var list: [Item] { saved.key.hasPrefix(owner) ? Asian.shared.keep(saved.list) : [] }
@@ -28,18 +32,19 @@ import SwiftUI
         for n in stride(from: 0, to: all.count, by: 6) {
             lists += try await withThrowingTaskGroup(of: [Item].self) { g in for p in all[n..<min(n + 6, all.count)] { g.addTask { try await Api.playlistSongs(p.id) } }; return try await g.reduce(into: []) { $0.append($1) } }
         }
-        let got = lists, (with, best) = await Task.detached { Self.match(songs, got) }.value
+        let got = lists, today = Self.today, (with, best) = await Task.detached { Self.match(songs, got, day: today) }.value
         // One at a time, because the server leaves some artists out when asked for several.
         var faces: [Item] = []; for id in best { faces.append(try await Api.item(id)) }
         let list = faces.map { a in var m = Item(id: "mix:" + a.id, name: a.name + " mix", type: "Mix", artist: Self.names(with[a.id]!), imageId: a.imageId ?? songs.first { $0.artistId == a.id }?.imageId); m.tag = a.imageId != nil ? a.tag : songs.first { $0.artistId == a.id }?.tag; return m }
         guard key.hasPrefix(owner) else { return }
         try Task.checkCancellation(); guard key.hasPrefix(owner) else { return }
-        saved = Saved(key: key, list: list, with: with); made = [:]; UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: "mixes")
+        var genres: [String: Int] = [:]; for s in songs { for g in s.genres { genres[g, default: 0] += s.plays } }
+        saved = Saved(key: key, list: list, with: with, genres: genres); made = [:]; UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: "mixes")
     }
     private static func names(_ f: [Friend]) -> String { let n = f.map(\.name); return n.isEmpty ? "" : "With " + (n.count == 1 ? n[0] : n.dropLast().joined(separator: ", ") + " and " + n.last!) }
 
-    /// The artists that go with each artist, and the four to make mixes for.
-    public nonisolated static func match(_ songs: [Item], _ lists: [[Item]]) -> ([String: [Friend]], [String]) {
+    /// The artists that go with each artist, and the four to make mixes for on that day, taken in turn from the ones you play most.
+    public nonisolated static func match(_ songs: [Item], _ lists: [[Item]], day: Int) -> ([String: [Friend]], [String]) {
         var name: [String: String] = [:], plays: [String: Int] = [:], count: [String: Int] = [:], tagged: [String: Double] = [:], tags: [String: [String: Double]] = [:]
         for s in songs { guard let a = s.artistId, !s.artist.lowercased().hasPrefix("various") else { continue }
             if name[a] == nil { name[a] = s.main }; plays[a, default: 0] += s.plays; count[a, default: 0] += 1
@@ -59,7 +64,7 @@ import SwiftUI
                 let together = (near[a]?[b] ?? 0) / max(1e-9, sqrt((near[a]?[a] ?? 0) * (near[b]?[b] ?? 0)))
                 found.append(((same * tagged[b]! / (tagged[b]! + 2) + together) * (1 + 0.1 * log(1 + Double(plays[b]!))), b)) }
             let top = found.sorted { ($0.0, $1.1) > ($1.0, $0.1) }.prefix(3); if !top.isEmpty { out[a] = top.map { Friend(id: $0.1, name: name[$0.1]!) } } }
-        return (out, Array(name.keys.filter { out[$0] != nil && count[$0]! >= 5 }.sorted { (plays[$0]!, $1) > (plays[$1]!, $0) }.prefix(4)))
+        return (out, daily(Array(name.keys.filter { out[$0] != nil && count[$0]! >= 5 }.sorted { (plays[$0]!, $1) > (plays[$1]!, $0) }.prefix(24)), day, 4))
     }
     /// Genre tags come written in many ways, so "Hip-Hop", "Rap" and "Hip Hop" count as one.
     public nonisolated static func words(_ g: [String]) -> Set<String> {

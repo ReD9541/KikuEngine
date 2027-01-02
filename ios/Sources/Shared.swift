@@ -32,3 +32,5 @@ enum Shared {
         return out
     }
 }
+/// `n` of a ranked list for one day: spread from top to bottom, and moved one place on the next day.
+func daily<T>(_ l: [T], _ day: Int, _ n: Int) -> [T] { l.count <= n ? l : (0..<n).map { l[(day + $0 * l.count / n) % l.count] } }
