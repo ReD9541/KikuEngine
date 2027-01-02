@@ -95,25 +95,25 @@ public func kbps(_ k: Int) -> String { k == 0 ? "Original" : "\(k) kbps" }
 @MainActor public func options() -> [Options] { let s = Store.shared, asian = Asian.shared
     /// A choice made in an older version, or on another device, is offered too.
     func pick(_ now: Int, _ of: [Int], _ name: (Int) -> String, _ set: @escaping @MainActor (Int) -> Void) -> Option.Kind { .pick(now, (of.contains(now) ? of : (of + [now])).map { ($0, name($0)) }, set) }
-    var see = [Option(id: "asian", name: "Exclude Asian songs", about: asian.progress.map { "Checking lyrics, \($0)%. Keep \(MusicUi.shell.name) open until it's done." } ?? "Hides songs sung in Japanese, Korean, Chinese and other Asian languages", kind: .toggle(asian.on) { asian.set($0) }),
-               Option(id: "quiet", name: "Private session", about: "What you play isn't added to your history or play counts, and other devices can't see it", kind: .toggle(s.quiet) { Playback.shared.quiet($0) })]
+    var see = [Option(id: "asian", name: "Exclude Asian-language songs", about: asian.progress.map { "Analysing lyrics: \($0)%. Keep \(MusicUi.shell.name) open until it completes." } ?? "Filters out songs sung in Japanese, Korean, Chinese and other Asian languages", kind: .toggle(asian.on) { asian.set($0) }),
+               Option(id: "quiet", name: "Private session", about: "Playback isn't reported to the server: no history or play counts, and other devices can't see it", kind: .toggle(s.quiet) { Playback.shared.quiet($0) })]
     // Only an app that brings a list of explicit songs can hide them.
-    if !Asian.marked.isEmpty { see.insert(Option(id: "explicit", name: "Explicit songs", about: "Turn off to hide songs marked E", kind: .toggle(asian.explicit) { asian.setExplicit($0) }), at: 0) }
+    if !Asian.marked.isEmpty { see.insert(Option(id: "explicit", name: "Explicit content", about: "Disable to filter out songs marked E", kind: .toggle(asian.explicit) { asian.setExplicit($0) }), at: 0) }
     return [
         Options(id: "sound", name: "Sound", rows: [
             Option(id: "quality", name: "Streaming quality", kind: pick(s.homeKbps, RATES, kbps) { s.homeKbps = $0 }),
-            Option(id: "saver", name: "Use less data on a phone's hotspot", kind: .toggle(s.saver) { s.saver = $0 }),
+            Option(id: "saver", name: "Data saver on metered networks", about: "On cellular and hotspot connections, caps streaming at 96 kbps and loads smaller artwork", kind: .toggle(s.saver) { s.saver = $0 }),
             Option(id: "crossfade", name: "Crossfade", kind: pick(s.crossfade, [0, 2, 4, 6, 8, 12], { $0 == 0 ? "Off" : "\($0) seconds" }) { s.crossfade = $0 }),
-            Option(id: "gapless", name: "Gapless playback", about: "Songs from the same album run straight on, without crossfade", kind: .toggle(s.gapless) { s.gapless = $0 }),
-            Option(id: "level", name: "Normalise volume", about: "Loud songs play a little quieter, so all songs sound alike", kind: .toggle(s.level) { s.level = $0 }),
-            Option(id: "endless", name: "Autoplay", about: "When your music runs out, \(MusicUi.shell.name) carries on with similar songs", kind: .toggle(s.endless) { s.endless = $0 })], about: "These settings, other than the hotspot one, are the same on all your devices."),
-        Options(id: "share", name: "What you see and share", rows: see),
-        Options(id: "devices", name: "Other devices", rows: [
-            Option(id: "together", name: "Share stream", about: s.together ? "This \(ME) joins what your other devices play" : "This \(ME) plays its own music", kind: .toggle(s.together) { Connect.shared.together($0) }),
-            Option(id: "shared", name: "Let other devices play here", about: "Your other devices can control the music on this \(ME)", kind: .toggle(s.shared) { s.shared = $0; Connect.shared.redial() })]),
+            Option(id: "gapless", name: "Gapless playback", about: "Consecutive tracks from the same album play without crossfade", kind: .toggle(s.gapless) { s.gapless = $0 }),
+            Option(id: "level", name: "Volume normalisation", about: "Uses each track's gain value to attenuate louder songs to a consistent level", kind: .toggle(s.level) { s.level = $0 }),
+            Option(id: "endless", name: "Autoplay", about: "Extends the queue with similar songs when it ends", kind: .toggle(s.endless) { s.endless = $0 })], about: "Synced across your devices, except data saver."),
+        Options(id: "share", name: "Content and privacy", rows: see),
+        Options(id: "devices", name: "Connected devices", rows: [
+            Option(id: "together", name: "Share stream", about: s.together ? "This \(ME) follows playback on your other devices" : "This \(ME) plays independently", kind: .toggle(s.together) { Connect.shared.together($0) }),
+            Option(id: "shared", name: "Allow remote control", about: "Your other devices can control playback on this \(ME)", kind: .toggle(s.shared) { s.shared = $0; Connect.shared.redial() })]),
         Options(id: "downloads", name: "Downloads", rows: [
-            Option(id: "wifiOnly", name: "Not on a phone's hotspot", kind: .toggle(s.wifiOnly) { s.wifiOnly = $0; Downloads.shared.resume() }),
-            Option(id: "likedOffline", name: "Download songs you like", about: "Everything in \(Engine.liked) is kept on this \(ME)", kind: .toggle(s.likedOffline) { s.likedOffline = $0; if $0 { MusicUi.shared.run { try await Downloads.shared.syncLiked() } } })])]
+            Option(id: "wifiOnly", name: "Pause downloads on metered networks", kind: .toggle(s.wifiOnly) { s.wifiOnly = $0; Downloads.shared.resume() }),
+            Option(id: "likedOffline", name: "Download liked songs", about: "Keeps everything in \(Engine.liked) on this \(ME)", kind: .toggle(s.likedOffline) { s.likedOffline = $0; if $0 { MusicUi.shared.run { try await Downloads.shared.syncLiked() } } })])]
 }
 
 extension Downloads { func has(_ i: Item) -> Bool { switch i.type { case "Audio": songs[i.id] != nil; case "MusicAlbum": songs.values.contains { $0.albumId == i.id }; case "MusicArtist": songs.values.contains { $0.artistId == i.id }; case "Saved": !songs.isEmpty; default: lists[i.id] != nil } } }

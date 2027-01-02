@@ -1,7 +1,7 @@
 import SwiftUI
 import os
 
-/// "Exclude Asian songs": keeps songs sung in Japanese, Korean, Chinese, Hindi and other Asian languages out of every list.
+/// "Exclude Asian-language songs": keeps songs sung in Japanese, Korean, Chinese, Hindi and other Asian languages out of every list.
 /// The language comes from each song's lyrics on the server, read once and remembered. Songs without lyrics go by their artist, title and genre.
 /// It goes by the language and not by who sings, so an English song by a Japanese band stays.
 @Observable public final class Asian {
