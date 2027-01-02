@@ -137,7 +137,7 @@ struct MiniBar: View { var color = Color.white; let play = Deck.shared
 /// The small play strip.
 private struct Strip: View { let now: Item, tint: Color; let ui = Ui.shared, play = Deck.shared
     var body: some View {
-        let look = ui.coverLook, K = look ?? L, ink = look?.text ?? .white
+        let look = L.id == "neutral" ? ui.coverLook : nil, K = look ?? L, ink = look?.text ?? .white
         HStack(spacing: 0) {
             Button { ui.cover("Player") } label: { HStack(spacing: 10) { Cover(item: now, px: 160, corner: 4).frame(width: 40); VStack(alignment: .leading, spacing: 1) { let away = Connect.shared.remote, out = Playback.shared.output, place = away?.name ?? out?.name; if place != nil { Marquee(text: "\(now.name) • \(now.artist)", font: .k(14)).marked(now.id, ink) } else { Marquee(text: now.name, font: .k(14)) }; if let place { HStack(spacing: 5) { Ic(away != nil ? "cast" : out!.icon, 13); Text(place).font(.k(13, .bold)) }.foregroundStyle(K.miniAccent) } else { Text(now.artist).font(.k(13)).opacity(0.8).marked(now.id, ink.opacity(0.8)) } }.lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Open player, \(now.name), \(now.artist)" + (Asian.marked.contains(now.id) ? ", Explicit" : "") + (Connect.shared.remote.map { ", playing on \($0.name)" } ?? ""))
             Btn(icon: "cast", label: "Devices", tint: Connect.shared.remote != nil || Playback.shared.output != nil ? K.miniAccent : ink, size: 18) { ui.sheet = Sheet(kind: "Devices") }
