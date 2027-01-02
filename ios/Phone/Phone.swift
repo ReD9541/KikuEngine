@@ -56,11 +56,11 @@ struct Sheet: Identifiable { let id = UUID(); let kind: String; var item: Item?;
     func surprise() { run { Deck.shared.play(try await Api.items("Audio", sort: "Random", limit: 100), from: "Surprise mix") } }
 }
 
-/// Watches the iPhone's own dark mode. The app sets its window's, so this asks the scene, which keeps the phone's.
+/// Watches the iPhone's own dark mode. The app sets its window's and the scene follows that, so this asks the screen.
 private struct PhoneDark: UIViewRepresentable {
     final class Spy: UIView {
         override func didMoveToWindow() { guard let s = window?.windowScene else { return }; tell(s); s.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (s: UIWindowScene, _) in self.tell(s) } }
-        private func tell(_ s: UIWindowScene) { let d = s.traitCollection.userInterfaceStyle == .dark; DispatchQueue.main.async { if Prefs.shared.phoneDark != d { Prefs.shared.phoneDark = d } } }
+        private func tell(_ s: UIWindowScene) { let d = s.screen.traitCollection.userInterfaceStyle == .dark; DispatchQueue.main.async { if Prefs.shared.phoneDark != d { Prefs.shared.phoneDark = d } } }
     }
     func makeUIView(context: Context) -> Spy { let v = Spy(); v.isUserInteractionEnabled = false; return v }
     func updateUIView(_ v: Spy, context: Context) {}
@@ -71,7 +71,7 @@ public struct PhoneMusic: View { @Environment(\.scenePhase) private var phase
     public init() {}
     /// Call it at launch, after `Engine` has been filled in.
     public static func start() { MusicUi.shell = Ui.shared; Engine.changed = { Ui.shared.version += 1 }; Engine.missed = { Ui.shared.missed = true }; Net.shared.start(); Connect.shared.start(); Playback.shared.tallArt = Prefs.shared.fullArt && !PAD }
-    public var body: some View { Group { if Store.shared.token == nil { SignIn() } else { Main() } }.foregroundStyle(L.text).tint(L.accent).preferredColorScheme(Ui.shared.lightBars ? .light : .dark).background(PhoneDark()).onChange(of: Ui.shared.lightBars) { Task { LyricsOver.window?.rootViewController?.setNeedsStatusBarAppearanceUpdate() } }.onChange(of: phase, initial: true) { Connect.shared.visible = phase == .active; if phase == .active { Asian.shared.run(); Task { await Kept.refresh() } } }.onChange(of: Store.shared.token) { Asian.shared.run() } }
+    public var body: some View { Group { if Store.shared.token == nil { SignIn() } else { Main() } }.foregroundStyle(L.text).tint(L.accent).preferredColorScheme(Ui.shared.lightBars ? .light : .dark).background(PhoneDark()).onChange(of: Ui.shared.lightBars) { Task { LyricsOver.window?.rootViewController?.setNeedsStatusBarAppearanceUpdate() } }.onChange(of: phase, initial: true) { Connect.shared.visible = phase == .active; if phase == .active { Prefs.shared.phoneDark = UIScreen.main.traitCollection.userInterfaceStyle == .dark; Asian.shared.run(); Task { await Kept.refresh() } } }.onChange(of: Store.shared.token) { Asian.shared.run() } }
 }
 /// Keeps swiping from the left edge as a way back, which iOS turns off when the title bar is hidden.
 extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
@@ -110,9 +110,9 @@ struct Main: View {
             if let n = ui.note { Text(n).font(.k(14, .bold)).foregroundStyle(L.bg).frame(maxWidth: ui.wide ? 520 : .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14).background(L.text, in: .rect(cornerRadius: L.light ? 16 : 8)).padding(.horizontal, 8).padding(.bottom, ui.over.isEmpty ? max(0, ui.dock - 24) + 8 : 8).transition(.opacity).zIndex(60).allowsHitTesting(false) }
         }
         .background(L.bg).onGeometryChange(for: [Double].self) { [$0.safeAreaInsets.top, $0.safeAreaInsets.bottom, $0.size.width] } action: { ui.top = $0[0]; if $0[1] < 100 { ui.foot = $0[1] }; if ui.wide != ($0[2] >= 700) { ui.wide = $0[2] >= 700 } }
-        .task(id: "\(play.current?.imageId ?? "")\(Store.shared.online == nil ? "" : "+")") {
+        .task(id: "\(play.current?.imageId ?? "")\(Store.shared.online == nil ? "" : "+")\(ui.wide ? "w" : "")") {
             let c: CoverColours? = if let i = play.current { await Covers.colours(i) } else { nil }
-            if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.6)) { ui.cast = c } } // The last cover's colours stay until the new ones are ready.
+            if !Task.isCancelled { ui.cast = c; Prefs.shared.coverDark = ui.wide ? nil : c.map { !$0.light } } // The last cover's colours stay until the new ones are ready.
         }
         .task { await Pages.trim(); if await Api.connect() { down.resume(); await MusicUi.shared.checkLikes(); try? await down.syncLiked(); await Kept.refresh() } }.onChange(of: Store.shared.moves) { ui.missed = false; ui.version += 1 }.onChange(of: Store.shared.online != nil) { if Store.shared.online != nil, ui.missed { ui.missed = false; ui.version += 1 } }.onChange(of: ui.tab) { seen.insert(ui.tab) }
         .onChange(of: Playback.shared.error) { if let e = Playback.shared.error { ui.say(e); Playback.shared.error = nil } }.onChange(of: Connect.shared.error) { if let e = Connect.shared.error { ui.say(e); Connect.shared.error = nil } }.onChange(of: down.error) { if let e = down.error { ui.say(e); down.error = nil } }
@@ -123,8 +123,10 @@ struct Main: View {
 
 /// Repaints a page in the cover's colours, or leaves it in the chosen theme.
 private struct Painted: ViewModifier { let look: Look?
-    func body(content: Content) -> some View { content.foregroundStyle((look ?? L).text).tint((look ?? L).accent).environment(\.coverLook, look) }
+    func body(content: Content) -> some View { content.foregroundStyle((look ?? L).text).tint((look ?? L).accent).environment(\.coverLook, look).animation(FADE, value: Ui.shared.cast) }
 }
+/// How a page moves from one cover's colours to the next. Animating the change where it is made left the play strip unpainted.
+private let FADE = Animation.easeInOut(duration: 0.6)
 
 /// How far the song is. On its own, so the rest of the bar isn't redrawn twice a second while you scroll.
 struct MiniBar: View { var color = Color.white; let play = Deck.shared
@@ -146,7 +148,7 @@ private struct Strip: View { let now: Item, tint: Color; let ui = Ui.shared, pla
             .overlay(alignment: .bottomLeading) { MiniBar(color: ink).padding(.horizontal, 8) }
             .overlay(alignment: .top) { if let t = K.trim { t.frame(height: 2) } }
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: K.trim != nil ? 0 : r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: K.trim != nil ? 0 : r)).overlay { if look != nil { UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: r, topTrailingRadius: r).strokeBorder(ink.opacity(0.18)) } }.padding(.horizontal, 8)
-            .environment(\.coverLook, look)
+            .environment(\.coverLook, look).animation(FADE, value: ui.cast)
     }
 }
 

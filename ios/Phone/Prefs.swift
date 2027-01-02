@@ -4,9 +4,10 @@ import SwiftUI
 /// The phone app's own settings: its look, the page it opens on, how lyrics show and how big the cover is on the player. Saved under the names they had when the engine kept them, so installed apps find theirs.
 @Observable final class Prefs { static let shared = Prefs(); private let d = UserDefaults.standard
     var lookId: String { didSet { d.set(lookId, forKey: "look") } }
-    /// "auto", "day" or "night", for the themes that have both. Auto follows the iPhone's dark mode, kept in `phoneDark`.
+    /// "auto", "day" or "night", for the themes that have both. Auto follows the playing cover (`coverDark`, with the full-width cover on), else the iPhone's dark mode, kept in `phoneDark`.
     var tone: String { didSet { d.set(tone, forKey: "tone") } }
     var phoneDark = UITraitCollection.current.userInterfaceStyle == .dark
+    var coverDark: Bool?
     var startTab: String { didSet { d.set(startTab, forKey: "startTab") } }
     /// Show lyrics on the player, and stay awake for them.
     var lyrics: Bool { didSet { d.set(lyrics, forKey: "lyrics") } }
